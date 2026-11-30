@@ -3,10 +3,18 @@ import type { RepositorySnapshot } from '../../services/git';
 import { project, type FilePosition, type ProjectText } from '../../services/project';
 import { registerPendingChangesGuard } from '../../services/pendingChanges';
 
-export interface EditorDocument { repository: string; file: string; original: ProjectText; draft: string; key: number; target?: FilePosition & { request: number } }
-interface EditorState { document: EditorDocument | null; visible: boolean; loading: boolean; saving: boolean; error: string; external: boolean; confirming: boolean }
+export interface EditorDocument {
+  repository: string; file: string; original: ProjectText; draft: string; key: number;
+  target?: FilePosition & { request: number }; external?: boolean; error?: string;
+}
+interface EditorState {
+  documents: EditorDocument[]; activeFile: string | null; visible: boolean;
+  loading: boolean; saving: boolean; loadError: string; confirming: boolean;
+}
 type Save = (path: string, file: string, revision: string, content: string) => Promise<ProjectText | null>;
-const initial: EditorState = { document: null, visible: false, loading: false, saving: false, error: '', external: false, confirming: false };
+const initial: EditorState = { documents: [], activeFile: null, visible: false, loading: false, saving: false, loadError: '', confirming: false };
+const activeDocument = (state: EditorState) => state.documents.find(doc => doc.file === state.activeFile) ?? null;
+export const isFileDirty = (doc: EditorDocument) => doc.original.content !== null && !doc.original.readOnly && doc.draft !== doc.original.content;
 
 export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
   const [state, setState] = useState<EditorState>(initial);
@@ -14,78 +22,130 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
   const saveAction = useRef(onSave);
   saveAction.current = onSave;
   const sequence = useRef(0);
-  const loadingFile = useRef<{ repository: string; file: string } | null>(null);
+  const loadingFiles = useRef<{ repository: string; files: string[] } | null>(null);
   const reveal = useRef(0);
   const pending = useRef<{ promise: Promise<boolean>; resolve: (value: boolean) => void } | null>(null);
-  const pathRef = useRef(snapshot.path);
-  pathRef.current = snapshot.path;
+  const leaving = useRef<Promise<boolean> | null>(null);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const update = (patch: Partial<EditorState>) => { current.current = { ...current.current, ...patch }; setState(current.current); };
-  const dirty = () => {
-    const doc = current.current.document;
-    return Boolean(doc && doc.original.content !== null && !doc.original.readOnly && doc.draft !== doc.original.content);
-  };
+  const anyDirty = () => current.current.documents.some(isFileDirty);
+  const replace = (doc: EditorDocument) => update({ documents: current.current.documents.map(item => item.file === doc.file ? doc : item) });
+  function cancelLoad() {
+    sequence.current++;
+    loadingFiles.current = null;
+    if (current.current.loading) update({ loading: false });
+  }
 
   async function save(): Promise<boolean> {
-    const doc = current.current.document;
-    if (!doc || current.current.saving || current.current.external || doc.original.content === null || doc.original.readOnly) return false;
-    if (!dirty()) return true;
-    update({ saving: true, error: '' });
+    const doc = activeDocument(current.current);
+    if (!doc || current.current.saving || current.current.loading || doc.external || doc.original.content === null || doc.original.readOnly) return false;
+    if (!isFileDirty(doc)) return true;
+    update({ saving: true, loadError: '' });
+    const savingDoc = { ...doc, error: '' };
+    replace(savingDoc);
     try {
       const result = await saveAction.current(doc.repository, doc.file, doc.original.revision, doc.draft);
       if (!result) return false;
-      if (current.current.document === doc) update({ document: { ...doc, original: result }, external: false });
+      if (current.current.documents.includes(savingDoc)) replace({ ...savingDoc, original: result, external: false });
       return true;
-    } catch (error) { update({ error: String(error) }); return false; }
-    finally { update({ saving: false }); }
+    } catch (error) {
+      if (current.current.documents.includes(savingDoc)) replace({ ...savingDoc, error: String(error) });
+      return false;
+    } finally { if (doc.repository === snapshotRef.current.path) update({ saving: false }); }
   }
 
-  function confirmLeave(): Promise<boolean> {
-    if (current.current.saving) return Promise.resolve(false);
-    if (!dirty()) return Promise.resolve(true);
+  function confirmFile(file: string): Promise<boolean> {
     if (pending.current) return pending.current.promise;
+    const doc = current.current.documents.find(item => item.file === file);
+    if (!doc || !isFileDirty(doc)) return Promise.resolve(true);
+    cancelLoad();
     let resolve!: (value: boolean) => void;
     const promise = new Promise<boolean>(done => { resolve = done; });
     pending.current = { promise, resolve };
-    update({ confirming: true, visible: true });
+    update({ activeFile: file, confirming: true, visible: true, loadError: '' });
     return promise;
   }
 
+  function confirmLeave(): Promise<boolean> {
+    if (leaving.current) return leaving.current;
+    if (current.current.saving || pending.current) return Promise.resolve(false);
+    if (!anyDirty()) return Promise.resolve(true);
+    const repository = snapshotRef.current.path;
+    const request = (async () => {
+      for (const doc of current.current.documents.filter(isFileDirty)) {
+        if (repository !== snapshotRef.current.path || !await confirmFile(doc.file)) return false;
+      }
+      return repository === snapshotRef.current.path;
+    })();
+    leaving.current = request;
+    void request.then(() => { if (leaving.current === request) leaving.current = null; });
+    return request;
+  }
+
   async function decide(choice: 'save' | 'discard' | 'cancel') {
-    if (current.current.saving) return;
+    if (current.current.saving || !pending.current) return;
     if (choice === 'save' && !await save()) return;
-    const doc = current.current.document;
-    if (choice === 'discard' && doc) update({ document: { ...doc, draft: doc.original.content ?? '' } });
+    const doc = activeDocument(current.current);
+    if (choice === 'discard' && doc) replace({ ...doc, draft: doc.original.content ?? '', key: ++sequence.current });
     const request = pending.current;
     pending.current = null;
     update({ confirming: false });
     request?.resolve(choice !== 'cancel');
   }
 
-  async function load(file: string, force = false, position?: FilePosition) {
-    if (current.current.saving) return;
-    const repository = pathRef.current;
-    const doc = current.current.document;
+  async function load(files: string[], { force = false, position, onConflict }: {
+    force?: boolean; position?: FilePosition; onConflict?: (file: string) => void;
+  } = {}) {
+    if (current.current.saving || pending.current || leaving.current || !files.length) return;
+    const repository = snapshotRef.current.path;
+    if (!repository) return;
+    if (force && !await confirmFile(files[0])) return;
+    if (repository !== snapshotRef.current.path) return;
     const target = position ? { ...position, request: ++reveal.current } : undefined;
-    if (!force && doc?.file === file && doc.repository === repository) { update({ visible: true, ...(target ? { document: { ...doc, target } } : {}) }); return; }
-    if (!await confirmLeave() || repository !== pathRef.current) return;
     const token = ++sequence.current;
-    loadingFile.current = { repository, file };
-    update({ document: null, visible: true, loading: true, error: '', external: false });
+    loadingFiles.current = { repository, files };
+    update({ visible: true, loading: true, loadError: '' });
+    const isCurrent = () => token === sequence.current && repository === snapshotRef.current.path;
     try {
-      const original = await project.readFile(repository, file);
-      if (token === sequence.current && repository === pathRef.current) update({ document: { repository, file, original, draft: original.content ?? '', key: token, target } });
-    } catch (error) { if (token === sequence.current) update({ error: String(error) }); }
-    finally { if (token === sequence.current) { loadingFile.current = null; update({ loading: false }); } }
+      for (const file of files) {
+        const existing = current.current.documents.find(doc => doc.repository === repository && doc.file === file);
+        if (!force && existing) {
+          if (target) replace({ ...existing, target });
+          update({ activeFile: file });
+          return;
+        }
+        let original: ProjectText;
+        try { original = await project.readFile(repository, file); }
+        catch (error) {
+          if (!isCurrent()) return;
+          if (!onConflict) throw error;
+          continue;
+        }
+        if (!isCurrent()) return;
+        if (onConflict && snapshotRef.current.files.some(entry => entry.path === file && entry.conflicted)) {
+          onConflict(file);
+          return;
+        }
+        const doc: EditorDocument = { repository, file, original, draft: original.content ?? '', key: token, target };
+        const { documents } = current.current;
+        update({ activeFile: file, documents: existing ? documents.map(item => item === existing ? doc : item) : [...documents, doc] });
+        return;
+      }
+      update({ loadError: `无法打开 Vue 组件文件：${files.join('、')}` });
+    } catch (error) { if (isCurrent()) update({ loadError: String(error) }); }
+    finally { if (isCurrent()) { loadingFiles.current = null; update({ loading: false }); } }
   }
 
-  const handlers = useRef({ confirmLeave, save, load });
-  handlers.current = { confirmLeave, save, load };
-  useEffect(() => registerPendingChangesGuard(() => handlers.current.confirmLeave(), dirty), []);
+  const handlers = useRef({ confirmLeave });
+  handlers.current = { confirmLeave };
+  useEffect(() => registerPendingChangesGuard(() => handlers.current.confirmLeave(), anyDirty), []);
   useEffect(() => {
     sequence.current++;
-    loadingFile.current = null;
+    loadingFiles.current = null;
     pending.current?.resolve(false);
     pending.current = null;
+    leaving.current = null;
     update(initial);
   }, [snapshot.path]);
   useEffect(() => () => { sequence.current++; pending.current?.resolve(false); }, []);
@@ -93,16 +153,20 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
   useEffect(() => {
     let cancelled = false;
     const check = () => {
-      const doc = current.current.document;
+      const doc = activeDocument(current.current);
       if (!doc || current.current.loading || current.current.saving || !document.hasFocus() || document.hidden) return;
+      const token = sequence.current;
       void project.readFile(doc.repository, doc.file).then(original => {
-        const active = current.current.document;
-        if (cancelled || !active || active.key !== doc.key || current.current.saving || active.original.revision !== doc.original.revision) return;
+        const active = activeDocument(current.current);
+        if (cancelled || token !== sequence.current || active?.key !== doc.key || current.current.saving || active.original.revision !== doc.original.revision) return;
         if (original.revision === active.original.revision && original.reason === active.original.reason && Boolean(original.readOnly) === Boolean(active.original.readOnly)) return;
-        if (dirty()) update({ external: true });
-        else update({ document: { ...active, original, draft: original.content ?? '', key: ++sequence.current }, external: false, error: '' });
+        if (isFileDirty(active)) replace({ ...active, external: true });
+        else replace({ ...active, original, draft: original.content ?? '', key: ++sequence.current, external: false, error: '' });
       }).catch(error => {
-        if (!cancelled && current.current.document?.key === doc.key) update({ external: true, error: String(error) });
+        const active = activeDocument(current.current);
+        if (!cancelled && token === sequence.current && active?.key === doc.key && !current.current.saving && active.original.revision === doc.original.revision) {
+          replace({ ...active, external: true, error: String(error) });
+        }
       });
     };
     check();
@@ -112,26 +176,55 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
   }, [snapshot]);
 
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } };
+    const warn = (event: BeforeUnloadEvent) => { if (anyDirty()) { event.preventDefault(); event.returnValue = ''; } };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
+  function removeFiles(matches: (file: string) => boolean, preferred?: string | null) {
+    const { documents, activeFile } = current.current;
+    const remaining = documents.filter(doc => !matches(doc.file));
+    if (remaining.length === documents.length) return;
+    const activeIndex = documents.findIndex(doc => doc.file === activeFile);
+    const next = documents.slice(activeIndex + 1).find(doc => !matches(doc.file));
+    const previous = documents.slice(0, Math.max(activeIndex, 0)).reverse().find(doc => !matches(doc.file));
+    update({ documents: remaining, activeFile: remaining.find(doc => doc.file === preferred)?.file ?? next?.file ?? previous?.file ?? null, loadError: '' });
+  }
+
+  const doc = activeDocument(state);
   return {
-    ...state, dirty: dirty(), save, decide,
-    open: (file: string, position?: FilePosition) => load(file, false, position),
-    reload: () => { const doc = current.current.document; if (doc) void load(doc.file, true); },
-    close: async () => { if (await confirmLeave()) update({ visible: false }); },
-    deleted: (repository: string, file: string, directory: boolean) => {
-      const doc = current.current.document;
-      const affected = (entry: { repository: string; file: string } | null) => entry?.repository === repository && (entry.file === file || (directory && entry.file.startsWith(`${file}/`)));
-      if (affected(doc) || affected(loadingFile.current)) {
-        sequence.current++;
-        loadingFile.current = null;
-        update({ document: null, loading: false, error: '', external: false });
-      }
+    ...state, document: doc, dirty: Boolean(doc && isFileDirty(doc)), error: state.loadError || doc?.error || '',
+    external: Boolean(doc?.external), save, decide,
+    open: (file: string, position?: FilePosition) => load([file], { position }),
+    openRelated: (files: string[], sourceKey: number, onConflict: (file: string) => void) => {
+      if (current.current.visible && activeDocument(current.current)?.key === sourceKey) return load(files, { onConflict });
     },
-    change: (draft: string) => { const doc = current.current.document; if (doc && !doc.original.readOnly && !current.current.saving) update({ document: { ...doc, draft } }); },
+    reload: () => { const active = activeDocument(current.current); if (active) void load([active.file], { force: true }); },
+    close: async () => { if (await confirmLeave()) { cancelLoad(); update({ visible: false }); } },
+    closeFile: async (file: string) => {
+      if (current.current.saving || pending.current || leaving.current) return;
+      const { activeFile } = current.current;
+      const repository = snapshotRef.current.path;
+      const confirmed = await confirmFile(file);
+      if (repository !== snapshotRef.current.path) return;
+      if (!confirmed) {
+        update({ activeFile });
+        return;
+      }
+      if (loadingFiles.current?.files.includes(file)) cancelLoad();
+      removeFiles(path => path === file, activeFile);
+    },
+    deleted: (repository: string, file: string, directory: boolean) => {
+      if (repository !== snapshotRef.current.path) return;
+      const matches = (path: string) => path === file || directory && path.startsWith(`${file}/`);
+      const loading = loadingFiles.current;
+      if (loading?.repository === repository && loading.files.some(matches)) cancelLoad();
+      removeFiles(matches, current.current.activeFile);
+    },
+    change: (draft: string, key?: number) => {
+      const doc = key === undefined ? activeDocument(current.current) : current.current.documents.find(item => item.key === key);
+      if (doc && draft !== doc.draft && !doc.original.readOnly && !current.current.saving && !pending.current && !leaving.current) replace({ ...doc, draft });
+    },
   };
 }
 

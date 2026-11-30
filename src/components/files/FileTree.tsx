@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconChevronRight, IconFileCode, IconFolder, IconFolderOpen, IconLock, IconPhoto, IconRefresh, IconSearch } from '@tabler/icons-react';
 import type { GitFile } from '../../services/git';
 import { project, type FilePosition, type FileSearchMode, type ProjectEntry, type ProjectListing } from '../../services/project';
@@ -101,7 +101,7 @@ function Entry({ entry, ...props }: DirectoryProps & { entry: ProjectEntry }) {
   </li>;
 }
 
-export function FileTree(props: TreeProps) {
+export function FileTree({ belowSearch, ...props }: TreeProps & { belowSearch?: ReactNode }) {
   const [showIgnored, setShowIgnored] = useState(false);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<FileSearchMode>('name');
@@ -130,6 +130,7 @@ export function FileTree(props: TreeProps) {
       <label className="file-filter"><IconSearch size={15} /><input aria-label="搜索项目文件" placeholder={mode === 'content' ? '搜索文件内容…' : '搜索文件名或路径…'} maxLength={256} value={query} onChange={event => setQuery(event.target.value)} /></label>
       <button className="icon-button" aria-label="刷新项目文件" title="刷新目录与搜索结果" onClick={() => setRefresh(value => value + 1)}><IconRefresh size={16} /></button>
     </div>
+    {belowSearch}
     <div className="files-options"><label><input type="checkbox" checked={showIgnored} onChange={event => setShowIgnored(event.target.checked)} />显示忽略文件</label><span>{mode === 'content' ? '搜索磁盘内容' : '工作区文件'}</span></div>
     {actions.feedback}
     <div ref={viewport} className="project-tree-scroll">{query.trim() ? <ProjectSearchResults repository={props.repository} query={query} mode={mode} showIgnored={showIgnored} refreshKey={`${refreshKey}:${mode === 'content' ? props.revision ?? '' : ''}`} selected={props.selected} viewport={viewport} onOpen={props.onOpen} onEntryMenu={(file, x, y) => actions.open({ path: file, directory: false }, x, y)} /> : <Directory {...props} directory="" showIgnored={showIgnored} refreshKey={refreshKey} fileStatusMap={fileStatusMap} changedDirectories={changedDirectories} onEntryMenu={actions.open} />}</div>

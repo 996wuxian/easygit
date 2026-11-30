@@ -20,13 +20,14 @@ const highlighting = HighlightStyle.define([
   { tag: tags.heading, class: 'editor-token-heading' },
 ]);
 
-async function language(file: string): Promise<Extension> {
+async function language(file: string, follow: (files: string[]) => void): Promise<Extension> {
   const extension = file.split('.').pop()?.toLowerCase();
   switch (extension) {
     case 'js': case 'jsx': case 'ts': case 'tsx': case 'mjs': case 'cjs':
       return (await import('@codemirror/lang-javascript')).javascript({ typescript: extension === 'ts' || extension === 'tsx', jsx: extension === 'jsx' || extension === 'tsx' });
     case 'json': return (await import('@codemirror/lang-json')).json();
-    case 'html': case 'vue': return (await import('@codemirror/lang-html')).html();
+    case 'html': return (await import('@codemirror/lang-html')).html();
+    case 'vue': return (await import('./vueNavigation')).vueNavigation(file, follow);
     case 'css': case 'scss': return (await import('@codemirror/lang-css')).css();
     case 'md': case 'mdx': return (await import('@codemirror/lang-markdown')).markdown();
     case 'rs': return (await import('@codemirror/lang-rust')).rust();
@@ -35,14 +36,14 @@ async function language(file: string): Promise<Extension> {
   }
 }
 
-export default function CodeEditor({ file, content, readOnly, target, onChange, onSave }: {
+export default function CodeEditor({ file, content, readOnly, target, onChange, onSave, onFollow }: {
   file: string; content: string; readOnly: boolean; onChange: (value: string) => void; onSave: () => void;
-  target?: EditorDocument['target'];
+  target?: EditorDocument['target']; onFollow: (files: string[]) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const callbacks = useRef({ onChange, onSave });
-  callbacks.current = { onChange, onSave };
+  const callbacks = useRef({ onChange, onSave, onFollow });
+  callbacks.current = { onChange, onSave, onFollow };
   const editable = useRef(new Compartment());
   useEffect(() => {
     const mode = new Compartment();
@@ -59,7 +60,7 @@ export default function CodeEditor({ file, content, readOnly, target, onChange, 
     ] }) });
     view.current = editor;
     let disposed = false;
-    void language(file).then(extension => { if (!disposed) editor.dispatch({ effects: mode.reconfigure(extension) }); }).catch(() => { /* Plain text remains editable if a language chunk fails. */ });
+    void language(file, files => callbacks.current.onFollow(files)).then(extension => { if (!disposed) editor.dispatch({ effects: mode.reconfigure(extension) }); }).catch(() => { /* Plain text remains editable if a language chunk fails. */ });
     return () => { disposed = true; view.current = null; editor.destroy(); };
     // The parent gives each loaded document a stable key. React updates must not reset undo history.
   }, []);

@@ -4,8 +4,8 @@ import { svgPreviewUrl } from './imagePreview';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export function FileContent({ doc, readOnly, onChange, onSave }: {
-  doc: EditorDocument; readOnly: boolean; onChange: (content: string) => void; onSave: () => void;
+export function FileContent({ doc, readOnly, onChange, onSave, onFollow }: {
+  doc: EditorDocument; readOnly: boolean; onChange: (content: string) => void; onSave: () => void; onFollow: (files: string[]) => void;
 }) {
   const image = doc.original.image;
   const svgSourceAvailable = image?.mime === 'image/svg+xml' && doc.original.content !== null;
@@ -39,7 +39,7 @@ export function FileContent({ doc, readOnly, onChange, onSave }: {
         }} />
       </div> : doc.original.content !== null ?
       <Suspense fallback={<div className="files-message" role="status">正在加载编辑器…</div>}>
-        <CodeEditor file={doc.file} content={doc.draft} target={doc.target} readOnly={readOnly} onChange={onChange} onSave={onSave} />
+        <CodeEditor file={doc.file} content={doc.draft} target={doc.target} readOnly={readOnly} onChange={onChange} onSave={onSave} onFollow={onFollow} />
       </Suspense> : <div className="files-message">{doc.original.reason ?? '此文件暂不支持预览。'}</div>}
   </div>;
 }
