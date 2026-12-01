@@ -1,6 +1,6 @@
 import { useEffect, useState, type DragEvent } from 'react';
 import { useOverflowTooltip } from '../OverflowTooltip';
-import { IconArrowRight, IconCloud, IconGitBranch, IconGitCompare, IconGitMerge } from '@tabler/icons-react';
+import { IconArrowRight, IconCloud, IconGitBranch } from '@tabler/icons-react';
 import type { BranchRequest, GitBranch, RepositorySnapshot } from '../../services/git';
 import { useBranchManagement } from './BranchManagement';
 import { recentBranchGroups } from './model';
@@ -15,10 +15,9 @@ function parseValidDate(value: string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function BranchesPanel({ snapshot, busy, onCheckout, onMergeRequest, mergeDisabled = false, onCompare, searchQuery = '', onBranchAction, notify }: {
+export function BranchesPanel({ snapshot, busy, onCheckout, onMergeRequest, mergeDisabled = false, searchQuery = '', onBranchAction, notify }: {
   snapshot: RepositorySnapshot; busy: boolean; onCheckout: (name: string, remote: boolean) => void;
   onMergeRequest?: (source: string, target: string, sourceRemote: boolean, targetRemote: boolean) => void; mergeDisabled?: boolean;
-  onCompare?: () => void;
   searchQuery?: string;
   onBranchAction?: (path: string, request: BranchRequest) => Promise<boolean>;
   notify?: (message: string, error?: boolean) => void;
@@ -71,16 +70,12 @@ export function BranchesPanel({ snapshot, busy, onCheckout, onMergeRequest, merg
     onDrop: (event: DragEvent<HTMLElement>) => handleDrop(event, branch),
   });
   return <div className="branches-content">
-    <div className="branch-filter-note">
-      {onCompare && <button type="button" className="secondary-button branch-compare-entry" onClick={onCompare} disabled={snapshot.branches.length < 2}><IconGitCompare size={14} aria-hidden="true" />对比分支代码</button>}
-      <span role="status" title={keyword ? '搜索结果包含全部时间的分支' : undefined}>{keyword ? `${matches.length} 个匹配分支` : '按最后提交时间'}</span>
-    </div>
-    {onMergeRequest && <div className="branch-merge-hint"><IconGitMerge size={13} />拖动分支到目标分支即可预览合并，支持本地和远程分支</div>}
+    {keyword && <div className="branch-filter-note"><span role="status" title="搜索结果包含全部时间的分支">{matches.length} 个匹配分支</span></div>}
     {currentFiltered && <div className="branch-current-note" title={snapshot.branch}>当前：<code>{snapshot.branch}</code><span>{snapshot.head ? '不在近期列表中' : '尚无提交'}</span></div>}
     {(['local', 'remote'] as const).map(type => {
       const branches = type === 'local' ? localBranches : groups.remote;
       return <section className="branch-group" aria-label={type === 'local' ? '本地分支' : '远程分支'} key={type}>
-      <div className="branch-group-heading">{type === 'local' ? <IconGitBranch size={13} /> : <IconCloud size={13} />}<span>{type === 'local' ? '本地分支' : '远程分支'}</span><b>{branches.length}</b></div>
+      <div className="branch-group-heading">{type === 'local' ? <IconGitBranch size={16} /> : <IconCloud size={16} />}<span>{type === 'local' ? '本地分支' : '远程分支'}</span><b>{branches.length}</b></div>
       {branches.map(branch => {
         const date = parseValidDate(branch.lastCommitDate);
         const content = <>{branch.remote ? <IconCloud size={16} /> : <IconGitBranch size={16} />}<span className="branch-name">{branch.name}</span>{date && <time dateTime={branch.lastCommitDate!} title={`最后提交：${branchDateTimeFormat.format(date)}`}>{branchShortDateFormat.format(date)}</time>}{branch.current ? <span className="current-badge">当前</span> : <IconArrowRight size={14} className="branch-arrow" />}</>;

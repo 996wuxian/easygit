@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangesPanel } from './ChangesPanel';
+import { ChangesSearch } from './ChangesSearch';
 import { emptyRepository, type GitFile } from '../services/git';
 import type { RepositoryTask } from '../services/useRepository';
 
@@ -12,8 +13,9 @@ const stage = vi.fn(); const unstage = vi.fn(); const discard = vi.fn(); const c
 let host: HTMLDivElement; let root: Root;
 function Harness({ entries = files, task = null }: { entries?: GitFile[]; task?: RepositoryTask | null }) {
   const [message, setMessage] = useState('');
+  const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState<{ path: string; staged: boolean } | null>(null);
-  return <ChangesPanel snapshot={{ ...emptyRepository(), files: entries }} selected={preview?.path ?? null} selectedStaged={preview?.staged} message={message} onMessageChange={setMessage} onSelect={(path, staged) => setPreview({ path, staged })} onStage={stage} onUnstage={unstage} onDiscard={discard} onResolveConflict={() => {}} onCommit={commit} canPush pushTitle="推送" onPush={() => {}} onGenerateCommitMessage={() => {}} generatingCommitMessage={false} busy={Boolean(task)} activeOperation={task} />;
+  return <><ChangesSearch query={filter} onQueryChange={setFilter} /><ChangesPanel snapshot={{ ...emptyRepository(), files: entries }} filter={filter} selected={preview?.path ?? null} selectedStaged={preview?.staged} message={message} onMessageChange={setMessage} onSelect={(path, staged) => setPreview({ path, staged })} onStage={stage} onUnstage={unstage} onDiscard={discard} onResolveConflict={() => {}} onCommit={commit} canPush pushTitle="推送" onPush={() => {}} onGenerateCommitMessage={() => {}} generatingCommitMessage={false} busy={Boolean(task)} activeOperation={task} /></>;
 }
 function button(label: string) { return Array.from(host.querySelectorAll('button')).find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label)!; }
 async function choose(path: string, options: MouseEventInit = {}, staged = false) {
@@ -21,7 +23,7 @@ async function choose(path: string, options: MouseEventInit = {}, staged = false
   await act(async () => node.dispatchEvent(new MouseEvent('click', { bubbles: true, ...options })));
 }
 async function input(selector: string, value: string) {
-  const node = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  const node = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
   Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(node, value);
   await act(async () => node.dispatchEvent(new Event('input', { bubbles: true })));
 }
@@ -63,6 +65,7 @@ describe('文件批量操作', () => {
     expect(button('选择未暂存文件 both.ts').getAttribute('aria-pressed')).toBe('false');
     await act(async () => button('取消暂存所选').click());
     expect(unstage).toHaveBeenCalledWith(['both.ts']);
+    await act(async () => button('搜索变更文件').click());
     await input('[aria-label="筛选变更文件"]', 'a.ts');
     expect(host.querySelector('[aria-label="批量文件操作"]')).toBeNull();
   });

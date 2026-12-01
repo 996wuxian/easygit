@@ -93,7 +93,7 @@ function Entry({ entry, ...props }: DirectoryProps & { entry: ProjectEntry }) {
           props.onEntryMenu?.(entry, bounds.left, bounds.bottom);
         }
       }}>
-      {entry.directory ? <IconChevronRight size={13} className={expanded ? 'expanded' : ''} /> : <span className="tree-indent" />}
+      {entry.directory ? <IconChevronRight size={16} stroke={1.9} className={expanded ? 'expanded' : ''} /> : <span className="tree-indent" />}
       <Icon size={16} stroke={1.6} /><span className="tree-file-name">{props.query ? entry.path : entry.name}</span>
       {label && <small className={status?.conflicted ? 'error-color' : ''}>{label}</small>}
     </button>

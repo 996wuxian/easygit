@@ -228,7 +228,12 @@ describe('新用户仓库入口', () => {
 
 describe('远程地址配置', () => {
   it('新增远程地址，提交预览时的配置，保存后刷新列表和仓库状态', async () => {
-    await openWorkspace(); await click('配置远程仓库'); await click('添加远程仓库');
+    await openWorkspace();
+    expect(host.querySelector('[aria-label="配置远程仓库"]')).toBeNull();
+    expect(host.querySelector('[aria-label="对比分支代码"]')).toBeNull();
+    await click('展开分支操作');
+    expect(host.querySelector('[aria-label="对比分支代码"]')).not.toBeNull();
+    await click('配置远程仓库'); await click('添加远程仓库');
     expect((document.getElementById('remote-name') as HTMLInputElement).value).toBe('origin');
     await change('remote-url', 'https://host/project.git');
     vi.mocked(service.git.remotes).mockResolvedValue([{ name: 'origin', fetchUrls: ['https://host/project.git'], pushUrls: ['https://host/project.git'] }]);
@@ -240,7 +245,7 @@ describe('远程地址配置', () => {
   it('修改保留原始配置以防止覆盖外部更新，移除需要确认', async () => {
     const remote = { name: 'origin', fetchUrls: ['https://host/old.git'], pushUrls: ['git@host:push.git'] };
     vi.mocked(service.git.remotes).mockResolvedValue([remote]);
-    await openWorkspace(); await click('配置远程仓库'); await click('修改远程 origin');
+    await openWorkspace(); await click('展开分支操作'); await click('配置远程仓库'); await click('修改远程 origin');
     await change('remote-url', 'https://host/new.git'); await click('保存地址');
     expect(service.git.configureRemote).toHaveBeenLastCalledWith(workspace.path, { name: 'origin', url: 'https://host/new.git', expected: remote });
     await click('移除远程 origin'); expect(service.git.configureRemote).toHaveBeenCalledTimes(1);

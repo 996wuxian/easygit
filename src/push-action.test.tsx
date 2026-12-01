@@ -96,13 +96,15 @@ describe('项目远程状态展示', () => {
     const local = { ...snapshot, hasUpstream: true, upstream: { name: 'origin/main', hash: 'abc123' }, commits: [localCommit], branches: [{ name: 'main', current: true, remote: false, lastCommitDate: date, head: 'abc123' }] };
     vi.mocked(git.open).mockResolvedValue(local);
     await openWorkspace();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-eg-panel="branches"] [aria-label="展开分支操作"]')!;
+    await act(async () => toggle.click());
     const button = host.querySelector<HTMLButtonElement>('[data-eg-panel="branches"] [aria-label="获取远程更新"]')!;
     expect(button.closest('.workspace-section-heading')).toBeNull();
-    expect(button.parentElement?.querySelector('.eg-panel-drag-handle')).not.toBeNull();
+    expect(button.closest('.eg-panel-header-actions')?.querySelector('.eg-panel-drag-handle')).not.toBeNull();
     expect(button.classList.contains('panel-fetch-button')).toBe(true);
     const history = host.querySelector('.history-row');
     expect(history?.textContent).toContain('Local history');
-    expect(button.textContent).toBe('正在获取');
+    expect(button.title).toContain('正在后台获取');
     expect(button.getAttribute('aria-busy')).toBe('true');
     expect(button.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('[aria-label="项目笔记"]')!.disabled).toBe(false);
@@ -110,7 +112,8 @@ describe('项目远程状态展示', () => {
     const latest = { ...local, behind: 1, upstream: { name: 'origin/main', hash: 'remote-tip' }, commits: [{ ...localCommit, hash: 'remote-tip', shortHash: 'remote', subject: 'New remote commit', parents: ['abc123'], refs: [{ name: 'origin/main', remote: true }], local: false }, localCommit], branches: [...local.branches, { name: 'origin/feature', current: false, remote: true, lastCommitDate: date, head: 'remote-tip' }] };
     vi.mocked(git.open).mockResolvedValue(latest);
     await act(async () => { finish(local); });
-    expect(button.textContent).toBe('获取更新');
+    expect(button.title).toBe('获取远程仓库更新');
+    expect(button.getAttribute('aria-busy')).toBe('false');
     expect(button.disabled).toBe(false);
     expect(host.textContent).toContain('New remote commit');
     expect(host.textContent).toContain('origin/feature');

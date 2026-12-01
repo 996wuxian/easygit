@@ -17,7 +17,7 @@ export function ProjectSearchResults({ repository, query, mode, showIgnored, ref
   const [viewportState, setViewportState] = useState({ top: 0, height: 320 });
   const [activeRow, setActiveRow] = useState(0);
   const focusTarget = useRef<number | null>(null);
-  const rowHeight = mode === 'content' ? 66 : 44;
+  const rowHeight = mode === 'content' ? 74 : 50;
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;

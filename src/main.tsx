@@ -1,5 +1,11 @@
 import { StrictMode, Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import 'lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css';
+import '@fontsource/maple-mono/400.css';
+import '@fontsource/maple-mono/500.css';
+import '@fontsource/maple-mono/600.css';
+import '@fontsource/maple-mono/400-italic.css';
+import './styles/fonts.css';
 import App from './App';
 import { isDesktop } from './services/git';
 import { initializeStorage } from './services/storage';

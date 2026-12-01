@@ -84,5 +84,8 @@ export function panelSlotSpan(index: number, count: number): number {
   const remaining = count - 2;
   if (remaining === 1) return 12;
   if (remaining === 2) return 6;
-  return [4, 5, 3, 12][index - 2] ?? 12;
+  if (remaining === 3) return [5, 7, 12][index - 2] ?? 12;
+  if (remaining === 4) return [5, 7, 5, 7][index - 2] ?? 12;
+  if (remaining === 5) return [5, 7, 5, 7, 12][index - 2] ?? 12;
+  return [5, 7, 5, 7, 6, 6][index - 2] ?? 12;
 }
