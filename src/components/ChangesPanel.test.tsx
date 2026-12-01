@@ -89,13 +89,15 @@ describe('提交表单反馈', () => {
     await act(async () => host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })));
     expect(commit).not.toHaveBeenCalled();
   });
-  it('满足暂存和信息条件时显示提交图标按钮，提交成功后切换为推送按钮', async () => {
+  it('无输入内容时不显示提交按钮，输入后展示提交图标按钮，提交成功后切换为推送按钮', async () => {
     expect(host.querySelector('#commit-disabled-reason')).toBeNull();
-    expect(button('提交更改').disabled).toBe(true);
-    expect(button('提交更改').title).toBe('请填写提交信息');
+    expect(host.querySelector('[aria-label="提交更改"]')).toBeNull();
+    expect(host.querySelector('[aria-label="推送当前分支"]')).toBeNull();
     await act(async () => root.render(<Harness canPush />));
+    expect(host.querySelector('[aria-label="AI 生成提交信息"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="推送当前分支"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="提交更改"]')).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')!.style.height).toBe('78px');
     await input('textarea', 'feat: improve UX\n\nDetails');
     expect(host.querySelector('[aria-label="提交更改"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="推送当前分支"]')).toBeNull();
@@ -107,24 +109,29 @@ describe('提交表单反馈', () => {
     expect(host.querySelector('[aria-label="提交更改"]')).toBeNull();
   });
   it('暂存、推送期间不把提交按钮显示成正在提交', async () => {
+    await input('textarea', 'wip');
     await act(async () => root.render(<Harness task={{ kind: 'stage', label: '正在暂存 2 个文件…' }} />));
     expect(host.querySelector('.commit-button .spin')).toBeNull();
     expect(button('提交更改').title).toBe('正在暂存 2 个文件…');
+    await input('textarea', '');
     await act(async () => root.render(<Harness canPush task={{ kind: 'push', label: '正在推送当前分支…' }} />));
     expect(host.querySelector('.push-commit-button .spin')).not.toBeNull();
     expect(host.querySelector('.commit-button .spin')).toBeNull();
     await act(async () => root.render(<Harness task={{ kind: 'commit', label: '正在创建提交…' }} />));
     expect(host.querySelector('.commit-button .spin')).not.toBeNull();
   });
-  it('提交框默认增高、随内容增高且有限高，清空后恢复默认高度', async () => {
+  it('无内容时与生成按钮等高，有内容后展开并随内容增高，清空恢复紧凑高度', async () => {
     const node = host.querySelector<HTMLTextAreaElement>('textarea')!;
-    let measured = 110;
+    let measured = 20;
     vi.spyOn(node, 'scrollHeight', 'get').mockImplementation(() => measured);
-    await input('textarea', 'title\n\nbody');
+    expect(node.style.height).toBe('36px');
+    measured = 20; await input('textarea', 'title');
+    expect(node.style.height).toBe('78px');
+    measured = 110; await input('textarea', 'title\n\nbody');
     expect(node.style.height).toBe('112px');
     measured = 1000; await input('textarea', 'long body');
     expect(node.style.height).toBe('148px');
     measured = 20; await input('textarea', '');
-    expect(node.style.height).toBe('78px');
+    expect(node.style.height).toBe('36px');
   });
 });

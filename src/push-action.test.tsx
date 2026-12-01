@@ -81,7 +81,7 @@ describe('推送入口', () => {
       vi.mocked(git.open).mockResolvedValue(state);
       await openWorkspace();
       expect(host.querySelector('[aria-label="推送当前分支"]')).toBeNull();
-      expect((host.querySelector('[aria-label="提交更改"]') as HTMLButtonElement).disabled).toBe(true);
+      expect(host.querySelector('[aria-label="提交更改"]')).toBeNull();
       await act(async () => root.unmount());
       root = createRoot(host);
     }
