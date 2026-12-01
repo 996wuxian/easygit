@@ -17,12 +17,15 @@ interface ChangesProps {
   activeOperation?: RepositoryTask | null;
 }
 
+const MIN_TEXTAREA_HEIGHT = 78;
+const MAX_TEXTAREA_HEIGHT = 148;
+
 export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onResolveConflict, onCommit, canPush, pushTitle, onPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation }: ChangesProps) {
   const [collapsedGroups, setCollapsedGroups] = useState({ pending: false, staged: false });
   const [selection, setSelection] = useState<{ staged: boolean; paths: string[] }>({ staged: false, paths: [] });
+  const [justCommitted, setJustCommitted] = useState(false);
   const anchor = useRef<{ staged: boolean; path: string } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [focused, setFocused] = useState(false);
   const pending = snapshot.files.filter(f => f.unstaged || f.untracked && !f.staged);
   const staged = snapshot.files.filter(f => f.staged);
   const matches = (f: GitFile) => f.path.toLowerCase().includes(filter.toLowerCase());
@@ -31,8 +34,20 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
   const chosenPaths = new Set(chosen.map(file => file.path));
   const selectionConflict = chosen.some(file => file.conflicted);
   const committing = activeOperation?.kind === 'commit';
+  const pushing = activeOperation?.kind === 'push';
+  const hasCommitInput = Boolean(message.trim() && staged.length > 0);
+  const showPush = !committing && !hasCommitInput && (pushing || canPush || justCommitted);
   const commitReason = busy ? activeOperation?.label ?? '请等待当前操作完成' : generatingCommitMessage ? '正在生成提交信息…' : snapshot.files.some(file => file.conflicted) ? '请先解决冲突文件' : snapshot.operation && snapshot.operation !== 'merge' ? '请通过操作提示条继续当前 Git 操作' : !staged.length ? '请先暂存要提交的文件' : !message.trim() ? '请填写提交信息' : '';
-  const submit = async () => { if (commitReason) return; if (await onCommit(message)) onMessageChange(''); };
+  const submit = async () => {
+    if (commitReason) return;
+    if (await onCommit(message)) {
+      onMessageChange('');
+      setJustCommitted(true);
+    }
+  };
+  useEffect(() => {
+    if (hasCommitInput) setJustCommitted(false);
+  }, [hasCommitInput]);
   useEffect(() => {
     setSelection({ staged: false, paths: [] });
     anchor.current = null;
@@ -45,9 +60,8 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     const element = textarea.current;
     if (!element) return;
     const resize = () => {
-      const minimum = focused ? 71 : 35;
       element.style.height = '0px';
-      element.style.height = `${Math.min(143, Math.max(minimum, element.scrollHeight + 2))}px`;
+      element.style.height = `${Math.min(MAX_TEXTAREA_HEIGHT, Math.max(MIN_TEXTAREA_HEIGHT, element.scrollHeight + 2))}px`;
     };
     resize();
     if (typeof ResizeObserver === 'undefined') return;
@@ -55,7 +69,7 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     const observer = new ResizeObserver(() => { if (element.clientWidth !== width) { width = element.clientWidth; resize(); } });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [message, focused]);
+  }, [message]);
 
   function selectFile(file: GitFile, isStaged: boolean, event: Pick<MouseEvent, 'shiftKey' | 'ctrlKey' | 'metaKey'>) {
     const visible = (isStaged ? staged : pending).filter(matches).map(entry => entry.path);
@@ -106,12 +120,17 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     </div>
     <div className="commit-form">
       <label htmlFor="commit-message">提交信息</label>
-      <div className="commit-message-row">
-        <textarea ref={textarea} id="commit-message" aria-label="提交信息" placeholder="描述本次更改…" value={message} disabled={generatingCommitMessage} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onChange={e => onMessageChange(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } }} />
-        <button className="icon-button generate-commit-message" aria-label="AI 生成提交信息" title={busy ? activeOperation?.label : staged.length ? '根据已暂存差异生成提交信息' : '请先暂存要提交的文件'} disabled={!staged.length || busy || generatingCommitMessage} aria-busy={generatingCommitMessage} onClick={onGenerateCommitMessage}>{generatingCommitMessage ? <IconLoader2 size={16} className="spin" /> : <IconSparkles size={16} />}</button>
+      <div className="commit-composer">
+        <textarea ref={textarea} id="commit-message" aria-label="提交信息" placeholder="描述本次更改…" value={message} disabled={generatingCommitMessage} onChange={e => onMessageChange(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } }} />
+        <div className="commit-actions">
+          <button className="icon-button generate-commit-message" aria-label="AI 生成提交信息" title={busy ? activeOperation?.label : staged.length ? '根据已暂存差异生成提交信息' : '请先暂存要提交的文件'} disabled={!staged.length || busy || generatingCommitMessage} aria-busy={generatingCommitMessage} onClick={onGenerateCommitMessage}>{generatingCommitMessage ? <IconLoader2 size={16} className="spin" /> : <IconSparkles size={16} />}</button>
+          {showPush ? (
+            <button className="primary-button icon-button push-commit-button" aria-label="推送当前分支" title={busy ? activeOperation?.label : pushTitle} disabled={busy || !canPush} aria-busy={pushing} onClick={() => { setJustCommitted(false); onPush(); }}>{pushing ? <IconLoader2 size={16} className="spin" /> : <IconArrowUp size={16} />}</button>
+          ) : (
+            <button className="primary-button icon-button commit-button" aria-label="提交更改" title={commitReason || `提交已暂存的更改（${staged.length}）· Ctrl Enter`} disabled={Boolean(commitReason)} aria-busy={committing} onClick={() => { void submit(); }}>{committing ? <IconLoader2 size={16} className="spin" /> : <IconCheck size={16} />}</button>
+          )}
+        </div>
       </div>
-      <div className="commit-actions"><button className="primary-button commit-button" aria-describedby={commitReason ? 'commit-disabled-reason' : undefined} title={commitReason || '提交已暂存的更改 · Ctrl Enter'} disabled={Boolean(commitReason)} aria-busy={committing} onClick={() => { void submit(); }}>{committing ? <IconLoader2 size={16} className="spin" /> : <IconCheck size={16} />}{committing ? '正在提交…' : '提交更改'} <span>{staged.length}</span><kbd>Ctrl ↵</kbd></button><button className="icon-button push-commit-button" aria-label="推送当前分支" title={busy ? activeOperation?.label : pushTitle} disabled={busy || !canPush} aria-busy={activeOperation?.kind === 'push'} onClick={onPush}>{activeOperation?.kind === 'push' ? <IconLoader2 size={16} className="spin" /> : <IconArrowUp size={16} />}</button></div>
-      {commitReason && <p id="commit-disabled-reason" className="commit-disabled-reason" role="status">{commitReason}</p>}
     </div>
   </div>;
 }

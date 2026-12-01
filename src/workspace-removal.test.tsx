@@ -77,7 +77,7 @@ describe('工作区移除交互', () => {
   it('打开仓库弹窗也使用二次确认，移除其他项目时保留当前工作区', async () => {
     await act(async () => root.render(<App onReady={() => {}} />));
     await click('打开仓库 Alpha');
-    await click('切换仓库');
+    await click('打开本地仓库');
     await click('移除工作区 Beta', host.querySelector('[role="dialog"]')!);
     expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     expect(saved()).toEqual([alpha, beta]);

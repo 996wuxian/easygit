@@ -3,9 +3,11 @@ import { git, type GitBranch, type HistoryPage, type RepositorySnapshot } from '
 
 export const branchKey = (branch: GitBranch) => JSON.stringify([branch.remote, branch.name]);
 
-export function useCommitHistory(snapshot: RepositorySnapshot) {
-  const [scope, setScope] = useState('current');
-  const [search, setSearch] = useState('');
+export function useCommitHistory(snapshot: RepositorySnapshot, controlled?: { scope?: string; search?: string }) {
+  const [internalScope, setScope] = useState('current');
+  const [internalSearch, setSearch] = useState('');
+  const scope = controlled?.scope ?? internalScope;
+  const search = controlled?.search ?? internalSearch;
   const [keyword, setKeyword] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [offset, setOffset] = useState(0);

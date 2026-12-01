@@ -60,14 +60,17 @@ afterEach(async () => {
 describe('差异页文件操作', () => {
   it('普通视图将文件与导航合并到分区右侧，直接展示差异并去掉冗余操作行', async () => {
     await openWorkspace();
-    const view = host.querySelector('.diff-content')!;
+    const panel = host.querySelector('[data-eg-panel="diff"]')!;
+    const view = panel.querySelector('.diff-content')!;
     expect(view.querySelector('.diff-file-actions')).toBeNull();
     expect(view.querySelector('.diff-edit-file')).toBeNull();
+    expect(view.querySelector('.diff-toolbar')).toBeNull();
+    expect(view.querySelector('.diff-footer')).toBeNull();
     expect(view.textContent).not.toContain('编辑工作区文件');
-    const toolbar = view.querySelector('.diff-toolbar')!;
-    expect(toolbar.querySelector('.diff-toolbar-main > .segmented')).not.toBeNull();
-    expect(toolbar.querySelector('.diff-file-path')?.textContent).toContain(file.path);
-    expect(toolbar.querySelector('[aria-label="差异文件导航"]')).not.toBeNull();
+    const header = panel.querySelector('.eg-panel-header')!;
+    expect(header.querySelector('.diff-toolbar-main > .segmented')).not.toBeNull();
+    expect(header.querySelector('.diff-file-path')?.textContent).toContain(file.path);
+    expect(header.querySelector('[aria-label="差异文件导航"]')).not.toBeNull();
     expect(view.querySelector(':scope > .diff-file-path')).toBeNull();
     expect(view.querySelector('.language-tag')).toBeNull();
     expect(view.querySelector('.code-line.added code')?.textContent).toBe('new');

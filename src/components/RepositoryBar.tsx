@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconChevronLeft, IconChevronRight, IconPlus, IconX } from '@tabler/icons-react';
 import type { RecentRepository } from '../services/useRepository';
@@ -16,10 +16,11 @@ interface RepositoryBarProps {
   onRemove: (workspace: RecentRepository) => void;
   onAdd: () => void;
   onMove: (fromPath: string, toPath: string) => void;
+  actions?: ReactNode;
 }
 
 export const RepositoryBar = memo(function RepositoryBar({
-  workspaces, selectedPath, busy, onOpen, onRemove, onAdd, onMove,
+  workspaces, selectedPath, busy, onOpen, onRemove, onAdd, onMove, actions,
 }: RepositoryBarProps) {
   const [repositoryTooltip, setRepositoryTooltip] = useState<{ name: string; path: string; left: number; top: number } | null>(null);
   const [draggingRepository, setDraggingRepository] = useState<string | null>(null);
@@ -198,6 +199,7 @@ export const RepositoryBar = memo(function RepositoryBar({
       </div>
       {hasRepositoryOverflow && <button className="repository-scroll-button" title="向右滚动仓库列表" aria-label="向右滚动仓库列表" disabled={!repositoryScroll.canRight} onClick={() => scrollRepositories(1)}><IconChevronRight size={15} /></button>}
       <button className="repository-add-button" title="打开本地仓库 · Ctrl O" aria-label="打开本地仓库" onClick={onAdd}><IconPlus size={16} /></button>
+      {actions && <div className="repository-bar-actions">{actions}</div>}
     </div>
     {repositoryTooltip && createPortal(<div id="repository-tooltip" className="repository-tooltip" role="tooltip" style={{ left: repositoryTooltip.left, top: repositoryTooltip.top }}><strong>{repositoryTooltip.name}</strong><small>{repositoryTooltip.path}</small></div>, document.body)}
   </>;

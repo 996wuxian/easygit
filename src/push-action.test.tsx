@@ -66,12 +66,12 @@ describe('推送入口', () => {
     const button = host.querySelector<HTMLButtonElement>('[aria-label="推送当前分支"]')!;
     expect(button.title).toContain('2 个待推送提交');
     expect(button.disabled).toBe(false);
-    expect(button.previousElementSibling?.textContent).toContain('提交更改');
+    expect(button.previousElementSibling?.getAttribute('aria-label')).toBe('AI 生成提交信息');
     await click('推送当前分支');
     expect(await vi.mocked(git.push).mock.results[0].value).toEqual(expect.objectContaining({ ahead: 0, hasUpstream: true }));
   });
 
-  it('无远程仓库、无提交或已同步时禁用推送', async () => {
+  it('无远程仓库、无提交或已同步时不展示可点击推送按钮', async () => {
     const states = [
       { ...snapshot, remote: null },
       { ...snapshot, head: null },
@@ -80,7 +80,8 @@ describe('推送入口', () => {
     for (const state of states) {
       vi.mocked(git.open).mockResolvedValue(state);
       await openWorkspace();
-      expect((host.querySelector('[aria-label="推送当前分支"]') as HTMLButtonElement).disabled).toBe(true);
+      expect(host.querySelector('[aria-label="推送当前分支"]')).toBeNull();
+      expect((host.querySelector('[aria-label="提交更改"]') as HTMLButtonElement).disabled).toBe(true);
       await act(async () => root.unmount());
       root = createRoot(host);
     }

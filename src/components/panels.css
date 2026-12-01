@@ -39,25 +39,22 @@
 .file-status.conflict { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .file-action.icon-button { flex-shrink: 0; width: 28px; height: 28px; margin-right: 6px; color: var(--text-muted); }
 
-.commit-form { --commit-control-height: 35px; flex-shrink: 0; padding: 12px 14px 14px; border-top: 1px solid var(--border); background: var(--bg-soft); }
+.commit-form { flex-shrink: 0; padding: 11px 14px 12px; border-top: 1px solid var(--border); background: var(--bg-soft); }
 .commit-form > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.commit-message-row { display: flex; align-items: stretch; gap: 8px; }
-.commit-form textarea { display: block; flex: 1; min-width: 0; width: auto; resize: none; padding: calc((var(--commit-control-height) - 20px) / 2) 11px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-card); color: var(--text); font-size: var(--text-sm, 13px); line-height: 20px; }
+.commit-composer { display: flex; align-items: stretch; gap: 8px; }
+.commit-form textarea { display: block; flex: 1; min-width: 0; width: auto; height: 78px; min-height: 78px; max-height: 148px; resize: none; overflow-y: auto; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-card); color: var(--text); font-size: var(--text-sm, 13px); line-height: 1.55; }
 .commit-form textarea::placeholder { color: var(--text-dim); }
 .commit-form textarea:focus { outline: 0; border-color: var(--border-strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent); }
-.commit-message-row > .generate-commit-message, .commit-actions > .push-commit-button { flex: 0 0 36px; width: 36px; min-width: 36px; align-self: stretch; }
-.commit-message-row > .generate-commit-message { border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-card); color: var(--text-muted); }
+.commit-actions { display: flex; flex-direction: column; justify-content: flex-start; flex: 0 0 36px; gap: 6px; margin-top: 0; }
+.commit-actions > .generate-commit-message,
+.commit-actions > .commit-button,
+.commit-actions > .push-commit-button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border-radius: var(--radius-sm, 8px); }
+.commit-actions > .generate-commit-message { border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted); }
 .generate-commit-message:not(:disabled):hover { color: var(--primary); border-color: var(--border-strong); background: var(--bg-card-hover); }
 .generate-commit-message:disabled { opacity: .55; }
-.commit-actions { display: flex; align-items: stretch; gap: 8px; margin-top: 9px; }
-.commit-button { flex: 1; width: auto; min-width: 0; margin-top: 0; gap: 8px; justify-content: flex-start; font-size: var(--text-sm, 13px); }
-.commit-actions > .push-commit-button { border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-card); color: var(--text-muted); }
-.commit-form textarea { height: var(--commit-control-height); min-height: var(--commit-control-height); max-height: 143px; overflow-y: auto; }
-.commit-form .commit-button, .commit-form .generate-commit-message, .commit-form .push-commit-button { height: var(--commit-control-height); min-height: var(--commit-control-height); max-height: var(--commit-control-height); }
-.push-commit-button:not(:disabled):hover { color: var(--primary); border-color: var(--border-strong); background: var(--bg-card-hover); }
-.commit-button > span { font-size: var(--text-xs, 12px); opacity: .82; }
-.commit-button > kbd { margin-left: auto; font-size: var(--text-xs, 12px); opacity: .7; }
-.commit-button:disabled { background: var(--bg-card); color: var(--text-dim); border-color: var(--border); opacity: 1; }
+.commit-actions > .push-commit-button:not(:disabled) { background: var(--primary); border-color: var(--primary); color: #fff; }
+.commit-actions > .push-commit-button:not(:disabled):hover { background: var(--primary-hover); border-color: var(--primary-hover); filter: none; }
+.commit-button:disabled, .push-commit-button:disabled { background: var(--bg-card); color: var(--text-dim); border-color: var(--border); opacity: 1; }
 
 .diff-content { height: 100%; display: flex; flex-direction: column; container: diff-panel / inline-size; }
 .diff-toolbar { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 0 16px; flex-shrink: 0; gap: 12px; }
@@ -65,9 +62,21 @@
 .diff-toolbar-main { display: flex; flex: 1 1 260px; align-items: center; gap: 12px; min-width: 0; }
 .diff-toolbar-main > .segmented { flex-shrink: 0; }
 .diff-content > .diff-toolbar > .diff-tools { flex-shrink: 0; margin-left: auto; }
-.diff-toolbar .segmented { display: inline-flex; align-items: center; padding: 3px; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-soft); }
-.diff-toolbar .segmented button { padding: 5px 12px; font-size: var(--text-xs, 12px); font-weight: 500; line-height: 1.25; color: var(--text-muted); border-radius: var(--radius-xs, 6px); white-space: nowrap; }
-.diff-toolbar .segmented button.active { color: var(--text); background: var(--bg-card); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+.diff-toolbar .segmented, .diff-header-toolbar .segmented { display: inline-flex; align-items: center; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-soft); }
+.diff-toolbar .segmented button, .diff-header-toolbar .segmented button { padding: 4px 10px; font-size: var(--text-xs, 12px); font-weight: 500; line-height: 1.25; color: var(--text-muted); border-radius: var(--radius-xs, 6px); white-space: nowrap; }
+.diff-toolbar .segmented button.active, .diff-header-toolbar .segmented button.active { color: var(--text); background: var(--bg-card); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+.eg-panel--diff { container: diff-header / inline-size; }
+.eg-panel--diff .eg-panel-heading { flex: 1 1 260px; gap: 10px; }
+.diff-header-toolbar { flex: 1; gap: 10px; }
+.eg-panel--diff .diff-tools { gap: 6px; margin-right: 2px; }
+.diff-footer--error { padding: 7px 16px; }
+@container diff-header (max-width: 560px) {
+  .eg-panel--diff .diff-file-path > svg { display: none; }
+  .diff-header-toolbar .segmented button { padding-inline: 8px; }
+}
+@container diff-header (max-width: 420px) {
+  .eg-panel--diff .diff-file-path .diff-navigation-count { display: none; }
+}
 .diff-tools { display: flex; align-items: center; gap: 8px; }
 .diff-tools > span { font: 600 var(--text-xs, 12px) var(--mono); }
 .diff-add { color: var(--success); }

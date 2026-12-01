@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { IconArrowDown, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconFolder, IconFolderOpen, IconGitBranch, IconGitCompare, IconKey, IconLayoutGrid, IconGitPullRequest, IconLoader2, IconMoon, IconNotes, IconPalette, IconPlus, IconRefresh, IconSearch, IconSettings, IconSun, IconX } from '@tabler/icons-react';
+import { IconArrowDown, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCloud, IconColumns2, IconCopy, IconFileCode, IconFolder, IconFolderOpen, IconGitBranch, IconGitCompare, IconHistory, IconKey, IconLayoutGrid, IconGitPullRequest, IconLoader2, IconMoon, IconNotes, IconPalette, IconPlus, IconRefresh, IconSearch, IconSettings, IconSun, IconTextWrap, IconX } from '@tabler/icons-react';
 import { WorkspaceGrid, usePanelLayout, PANEL_IDS, PANEL_TITLES, type PanelId } from './layout';
 import { ChangesPanel, DiffPanel, BranchesPanel, CommitsPanel, CommitSyncCounts, StashPanel, ActivityPanel, ScriptsPanel, panelIcons } from './components/Panels';
 import { WindowControls } from './components/WindowControls';
@@ -10,11 +10,16 @@ import { RepositoryDirectoryInput } from './components/RepositoryDirectoryInput'
 import { DiscardChangesDialog } from './components/DiscardChangesDialog';
 import { ConflictResolutionDialog } from './components/diff/ConflictResolutionDialog';
 import { DiscardBlockDialog } from './components/diff/DiscardBlockDialog';
+import { DiffFileNavigation } from './components/diff/DiffNavigation';
+import type { DiffHeaderSummary } from './components/diff/DiffPanel';
 import { BranchMergeDialog } from './components/branches/BranchMergeDialog';
 import { BranchCompareDialog } from './components/branches/BranchCompareDialog';
 import { BranchSearch } from './components/branches/BranchSearch';
 import { ChangesSearch } from './components/ChangesSearch';
 import { CommitDetailsDialog } from './components/commits/CommitDetailsDialog';
+import { CommitSearch } from './components/commits/CommitSearch';
+import { branchKey } from './components/commits/useCommitHistory';
+import { SelectMenu } from './components/SelectMenu';
 import { OperationBanner } from './components/OperationBanner';
 import { RemoveWorkspaceDialog } from './components/RemoveWorkspaceDialog';
 import { DataStorageDialog } from './components/DataStorageDialog';
@@ -96,6 +101,7 @@ export default function App({ onReady }: { onReady: () => void }) {
   const [branchName, setBranchName] = useState('');
   const [branchFilter, setBranchFilter] = useState({ path: '', query: '' });
   const [changesFilter, setChangesFilter] = useState({ path: '', query: '' });
+  const [commitFilter, setCommitFilter] = useState({ path: '', scope: 'current', query: '' });
   const [changesSearchSignal, setChangesSearchSignal] = useState(0);
   const [branchActionsOpen, setBranchActionsOpen] = useState(false);
   const [scriptCount, setScriptCount] = useState<{ path: string; count: number | null } | null>(null);
@@ -104,8 +110,16 @@ export default function App({ onReady }: { onReady: () => void }) {
   }, []);
   const branchQuery = branchFilter.path === snapshot.path ? branchFilter.query : '';
   const changesQuery = changesFilter.path === snapshot.path ? changesFilter.query : '';
+  const commitScope = commitFilter.path === snapshot.path ? commitFilter.scope : 'current';
+  const commitQuery = commitFilter.path === snapshot.path ? commitFilter.query : '';
   const [selected, setSelected] = useState<string | null>(snapshot.files[0]?.path ?? null);
   const [staged, setStaged] = useState(false);
+  const [diffWrap, setDiffWrap] = useState(false);
+  const [diffExpanded, setDiffExpanded] = useState(false);
+  const [diffSummary, setDiffSummary] = useState<DiffHeaderSummary>({ added: 0, removed: 0, combined: false, diff: '' });
+  const updateDiffSummary = useCallback((next: DiffHeaderSummary) => {
+    setDiffSummary(current => current.added === next.added && current.removed === next.removed && current.combined === next.combined && current.diff === next.diff ? current : next);
+  }, []);
   const [query, setQuery] = useState('');
   const [selectedCommit, setSelectedCommit] = useState<GitCommit | null>(null);
   const [commitDetailStatus, setCommitDetailStatus] = useState<string | null>(null);
@@ -323,9 +337,9 @@ export default function App({ onReady }: { onReady: () => void }) {
   const renderPanel = (id: PanelId) => {
     switch (id) {
       case 'changes': return <ChangesPanelWithDraft key={snapshot.path} snapshot={snapshot} filter={changesQuery} onDraftError={handleDraftError} selected={selected} selectedStaged={staged} busy={busy} activeOperation={repo.activeOperation} generatingCommitMessage={generatingCommitMessage} onGenerateCommitMessage={() => { void generateStagedCommitMessage(); }} canPush={canPush} pushTitle={pushTitle} onPush={() => { void repo.push(); }} onSelect={(file, cached) => { setSelected(file); setStaged(cached); }} onStage={paths => { void repo.stage(paths); }} onUnstage={paths => { void repo.unstage(paths); }} onDiscard={(paths, scope) => requestDiscard(paths, scope)} onResolveConflict={setConflictFile} onCommit={repo.commit} />;
-      case 'diff': return <DiffPanel snapshot={snapshot} selected={selected} staged={staged} onStagedChange={setStaged} onSelectFile={setSelected} notify={notify} busy={busy} onStage={paths => { void repo.stage(paths); }} onUnstage={paths => { void repo.unstage(paths); }} onDiscard={(paths, scope) => requestDiscard(paths, scope, true)} onResolveConflict={setConflictFile} onDiscardBlock={requestBlockDiscard} />;
+      case 'diff': return <DiffPanel headerManaged wrap={diffWrap} onWrapChange={setDiffWrap} expanded={diffExpanded} onExpandedChange={setDiffExpanded} onSummaryChange={updateDiffSummary} snapshot={snapshot} selected={selected} staged={staged} onStagedChange={setStaged} onSelectFile={setSelected} notify={notify} busy={busy} onStage={paths => { void repo.stage(paths); }} onUnstage={paths => { void repo.unstage(paths); }} onDiscard={(paths, scope) => requestDiscard(paths, scope, true)} onResolveConflict={setConflictFile} onDiscardBlock={requestBlockDiscard} />;
       case 'branches': return <BranchesPanel onBranchAction={repo.manageBranch} notify={repo.notify} searchQuery={branchQuery} snapshot={snapshot} busy={busy} mergeDisabled={mergeDisabled} onMergeRequest={requestBranchMerge} onCheckout={(name, remote) => { void repo.checkout(name, remote); }} />;
-      case 'commits': return <CommitsPanel key={snapshot.path} snapshot={snapshot} onSelect={commit => { setCommitDetailStatus(null); setSelectedCommit(commit); }} busy={busy} notify={notify} onCherryPick={(commit, head, branch) => repo.cherryPick(snapshot.path, commit.hash, head, branch)} onAction={async (commit, head, branch, action) => {
+      case 'commits': return <CommitsPanel key={snapshot.path} headerManaged scope={commitScope} search={commitQuery} snapshot={snapshot} onSelect={commit => { setCommitDetailStatus(null); setSelectedCommit(commit); }} busy={busy} notify={notify} onCherryPick={(commit, head, branch) => repo.cherryPick(snapshot.path, commit.hash, head, branch)} onAction={async (commit, head, branch, action) => {
         const path = snapshot.path;
         const success = await repo.actOnCommit(commit.hash, head, branch, action);
         if (success && action !== 'revert') setCommitDraft(path, commit.subject, handleDraftError);
@@ -338,6 +352,12 @@ export default function App({ onReady }: { onReady: () => void }) {
       case 'files': return <FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} revealChanges={maximizedPanel === 'files'} changeTarget={fileChangeTarget} refreshKey={filesRefreshKey} revision={snapshot.revision} selected={editor.document?.file} onOpen={openFile} busy={busy} onDelete={deleteProjectEntry} notify={notify} />;
     }
   };
+
+  const diffFiles = useMemo(() => snapshot.files.filter(file => staged ? file.staged : file.unstaged || file.untracked || file.conflicted), [snapshot.files, staged]);
+  const diffPanelHeading = <div className="diff-toolbar-main diff-header-toolbar">
+    <div className="segmented"><button className={!staged ? 'active' : ''} onClick={() => setStaged(false)}>工作区</button><button className={staged ? 'active' : ''} onClick={() => setStaged(true)}>暂存区</button></div>
+    <div className="diff-file-path"><IconFileCode size={14} aria-hidden="true" /><span className="diff-file-name" title={selected ?? '选择一个文件以查看更改'}>{selected ? selected.split('/').pop() : '选择文件'}</span><DiffFileNavigation files={diffFiles} selected={selected} onSelect={setSelected} /></div>
+  </div>;
 
   const projectFileHeading = projectFileChanges && <div className="project-file-changes">
     <span role="status">{projectFileChanges.count ? `· ${projectFileChanges.count} 个文件修改` : '暂无文件变更'}</span>
@@ -376,9 +396,21 @@ export default function App({ onReady }: { onReady: () => void }) {
     </aside>
 
     <div className="workspace-pane">
-      <RepositoryBar workspaces={workspaces} selectedPath={snapshot.path} busy={busy} onOpen={openRepositoryPath} onRemove={requestRemoval} onAdd={openRepositoryModal} onMove={moveWorkspace} />
+      <RepositoryBar
+        workspaces={workspaces}
+        selectedPath={snapshot.path}
+        busy={busy}
+        onOpen={openRepositoryPath}
+        onRemove={requestRemoval}
+        onAdd={openRepositoryModal}
+        onMove={moveWorkspace}
+        actions={<>
+          {hasRepository && <span role="status" className={`workspace-status ${snapshot.files.length ? 'has-changes' : ''}`}><span className="tiny-dot" /><span className="workspace-status-label">{repo.activeOperation?.label ?? (repo.refreshing ? '正在刷新仓库状态…' : snapshot.operation ? snapshot.operation : snapshot.files.length ? '有未提交更改' : '工作区干净')}</span></span>}
+          <button className="topbar-search" onClick={() => setModal('commands')}><IconSearch size={15} /><span>搜索命令</span><kbd>Ctrl K</kbd></button>
+          <button className="primary-button open-repo-button" aria-label="打开项目所在文件夹" title={snapshot.path ? `打开项目所在文件夹：${snapshot.path}` : '请先打开一个项目'} disabled={!hasRepository} onClick={() => { void openProjectDirectory(); }}><IconFolderOpen size={15} /><span>打开文件夹</span></button>
+        </>}
+      />
       <main className="main-scroll">
-      <div className="workspace-topbar"><div className="topbar-left"><button className="repository-switcher" title="切换仓库" aria-label="切换仓库" onClick={() => setModal('open')}><IconFolder size={19} /><strong>{snapshot.name || '选择仓库'}</strong><IconChevronDown size={16} /></button>{hasRepository && <span role="status" className={`workspace-status ${snapshot.files.length ? 'has-changes' : ''}`}><span className="tiny-dot" /><span className="workspace-status-label">{repo.activeOperation?.label ?? (repo.refreshing ? '正在刷新仓库状态…' : snapshot.operation ? snapshot.operation : snapshot.files.length ? '有未提交更改' : '工作区干净')}</span></span>}</div><div className="topbar-tools"><button className="topbar-search" onClick={() => setModal('commands')}><IconSearch size={16} /><span>搜索命令或操作</span><kbd>Ctrl K</kbd></button><button className="primary-button open-repo-button" aria-label="打开项目所在文件夹" title={snapshot.path ? `打开项目所在文件夹：${snapshot.path}` : '请先打开一个项目'} disabled={!hasRepository} onClick={() => { void openProjectDirectory(); }}><IconFolderOpen size={16} />打开项目所在文件夹</button></div></div>
       {hasRepository ? <div className="workspace-body">
         <section className="repository-overview" aria-label="当前仓库">
           <button className="branch-card" onClick={() => setModal('branches')} title="切换分支"><span className="branch-card-top"><span><IconGitBranch size={15} />当前分支</span></span><strong>{snapshot.branch || '尚无分支'}</strong><IconChevronDown className="branch-card-chevron" size={15} /></button>
@@ -389,7 +421,7 @@ export default function App({ onReady }: { onReady: () => void }) {
 
         <OperationBanner key={snapshot.path} snapshot={snapshot} busy={busy} onAction={repo.actOnOperation} />
 
-        <WorkspaceGrid panelTitles={{ commits: <><span>{PANEL_TITLES.commits}</span><CommitSyncCounts snapshot={snapshot} /></>, scripts: scriptCount?.path === snapshot.path && scriptCount.count !== null ? `项目脚本 · ${scriptCount.count}` : PANEL_TITLES.scripts }} panelHeadingExtras={{ files: projectFileHeading }} layout={panels.layout} maximized={maximizedPanel} onMaximizedChange={handleMaximizedChange} onMove={panels.movePanel} onResize={panels.resizePanel} renderPanel={renderPanel} panelActions={id => <>{id === 'changes' && <><span className="panel-count">{snapshot.files.length}</span><ChangesSearch key={snapshot.path} query={changesQuery} onQueryChange={query => setChangesFilter({ path: snapshot.path, query })} openSignal={changesSearchSignal} /></>}{id === 'commits' && <span className="panel-subtitle">搜索 · 分页</span>}{id === 'branches' && <div className="branch-header-tools">{branchActionsOpen && <div className="branch-actions-tray" role="group" aria-label="分支操作"><button className="icon-button" aria-label="配置远程仓库" title="配置远程仓库地址" disabled={busy} onClick={() => setModal('remotes')}><IconSettings size={15} /></button><button className="icon-button" aria-label="对比分支代码" title="对比分支代码" disabled={snapshot.branches.length < 2} onClick={() => setComparingBranches(true)}><IconGitCompare size={15} /></button><BranchSearch key={snapshot.path} query={branchQuery} onQueryChange={query => setBranchFilter({ path: snapshot.path, query })} /><button className="icon-button panel-create-branch-button" aria-label="创建分支" title="基于当前分支创建本地分支" disabled={busy || syncing || Boolean(snapshot.operation) || snapshot.files.some(file => file.conflicted)} onClick={() => { setBranchName(''); setModal('create-branch'); }}><IconPlus size={16} /></button><button className="icon-button panel-fetch-button" aria-label="获取远程更新" aria-busy={syncing} disabled={busy || syncing || !snapshot.remote} title={syncing ? '正在后台获取远程分支和提交记录' : snapshot.remote ? '获取远程仓库更新' : '请先配置远程仓库'} onClick={() => { void repo.fetch(); }}>{syncing ? <IconRefresh size={15} className="spin" /> : <IconArrowDown size={15} />}</button><button className={`icon-button panel-pull-button${snapshot.behind > 0 ? ' has-updates' : ''}`} aria-label="拉取更新" disabled={busy || syncing || !snapshot.remote || !snapshot.hasUpstream || snapshot.behind === 0 || Boolean(snapshot.operation) || snapshot.files.some(file => file.conflicted)} title={!snapshot.remote ? '请先配置远程仓库' : !snapshot.hasUpstream ? '当前分支尚未设置上游分支' : snapshot.behind === 0 ? '当前分支没有待拉取的提交' : snapshot.operation ? '请先完成当前 Git 操作' : syncing ? '正在获取远程更新' : `合并 ${snapshot.upstream?.name ?? '上游分支'} 的更新`} onClick={() => { void repo.pull(); }}><IconGitPullRequest size={15} /></button></div>}<button type="button" className={`icon-button branch-actions-toggle${branchActionsOpen ? ' active' : ''}${!branchActionsOpen && (branchQuery.trim() || syncing || snapshot.behind > 0) ? ' has-indicator' : ''}`} aria-label={branchActionsOpen ? '收起分支操作' : '展开分支操作'} aria-expanded={branchActionsOpen} title={branchActionsOpen ? '收起分支操作' : '展开分支操作（远程、对比、搜索、新建、获取、拉取）'} onClick={() => setBranchActionsOpen(open => !open)}><IconChevronLeft size={16} /></button></div>}</>} />
+        <WorkspaceGrid panelTitles={{ commits: <><span>{PANEL_TITLES.commits}</span><CommitSyncCounts snapshot={snapshot} /></>, scripts: scriptCount?.path === snapshot.path && scriptCount.count !== null ? `项目脚本 · ${scriptCount.count}` : PANEL_TITLES.scripts }} panelHeadingExtras={{ diff: diffPanelHeading, files: projectFileHeading }} layout={panels.layout} maximized={maximizedPanel} onMaximizedChange={handleMaximizedChange} onMove={panels.movePanel} onResize={panels.resizePanel} renderPanel={renderPanel} panelActions={id => <>{id === 'changes' && <><span className="panel-count">{snapshot.files.length}</span><ChangesSearch key={snapshot.path} query={changesQuery} onQueryChange={query => setChangesFilter({ path: snapshot.path, query })} openSignal={changesSearchSignal} /></>}{id === 'diff' && <div className="diff-tools">{!diffSummary.combined && <><span className="diff-add">+{diffSummary.added}</span><span className="diff-remove">−{diffSummary.removed}</span></>}<i /><button className={`icon-button ${diffWrap ? 'active' : ''}`} aria-label="切换代码自动换行" title="自动换行" onClick={() => setDiffWrap(value => !value)}><IconTextWrap size={16} /></button><button className="icon-button" disabled={!diffSummary.diff} title="复制 diff" aria-label="复制 diff" onClick={() => { void navigator.clipboard.writeText(diffSummary.diff).then(() => notify('Diff 已复制')).catch(() => notify('无法访问剪贴板', true)); }}><IconCopy size={16} /></button><button className="icon-button" aria-label="展开代码差异" title="全屏左右比对" disabled={!selected} onClick={() => setDiffExpanded(true)}><IconColumns2 size={16} /></button></div>}{id === 'commits' && <div className="commit-header-tools"><SelectMenu className="history-branch-select history-header-select" label="历史分支" listLabel="选择历史分支" value={commitScope} onChange={scope => setCommitFilter({ path: snapshot.path, scope, query: commitQuery })} options={[{ value: 'current', label: '当前分支与上游', icon: <IconHistory size={15} aria-hidden="true" /> }, ...snapshot.branches.map(branch => ({ value: branchKey(branch), label: `${branch.remote ? '远程' : '本地'} · ${branch.name}`, icon: branch.remote ? <IconCloud size={15} aria-hidden="true" /> : <IconGitBranch size={15} aria-hidden="true" /> }))]} /><CommitSearch key={snapshot.path} query={commitQuery} onQueryChange={query => setCommitFilter({ path: snapshot.path, scope: commitScope, query })} /></div>}{id === 'branches' && <div className="branch-header-tools">{branchActionsOpen && <div className="branch-actions-tray" role="group" aria-label="分支操作"><button className="icon-button" aria-label="配置远程仓库" title="配置远程仓库地址" disabled={busy} onClick={() => setModal('remotes')}><IconSettings size={15} /></button><button className="icon-button" aria-label="对比分支代码" title="对比分支代码" disabled={snapshot.branches.length < 2} onClick={() => setComparingBranches(true)}><IconGitCompare size={15} /></button><BranchSearch key={snapshot.path} query={branchQuery} onQueryChange={query => setBranchFilter({ path: snapshot.path, query })} /><button className="icon-button panel-create-branch-button" aria-label="创建分支" title="基于当前分支创建本地分支" disabled={busy || syncing || Boolean(snapshot.operation) || snapshot.files.some(file => file.conflicted)} onClick={() => { setBranchName(''); setModal('create-branch'); }}><IconPlus size={16} /></button><button className="icon-button panel-fetch-button" aria-label="获取远程更新" aria-busy={syncing} disabled={busy || syncing || !snapshot.remote} title={syncing ? '正在后台获取远程分支和提交记录' : snapshot.remote ? '获取远程仓库更新' : '请先配置远程仓库'} onClick={() => { void repo.fetch(); }}>{syncing ? <IconRefresh size={15} className="spin" /> : <IconArrowDown size={15} />}</button><button className={`icon-button panel-pull-button${snapshot.behind > 0 ? ' has-updates' : ''}`} aria-label="拉取更新" disabled={busy || syncing || !snapshot.remote || !snapshot.hasUpstream || snapshot.behind === 0 || Boolean(snapshot.operation) || snapshot.files.some(file => file.conflicted)} title={!snapshot.remote ? '请先配置远程仓库' : !snapshot.hasUpstream ? '当前分支尚未设置上游分支' : snapshot.behind === 0 ? '当前分支没有待拉取的提交' : snapshot.operation ? '请先完成当前 Git 操作' : syncing ? '正在获取远程更新' : `合并 ${snapshot.upstream?.name ?? '上游分支'} 的更新`} onClick={() => { void repo.pull(); }}><IconGitPullRequest size={15} /></button></div>}<button type="button" className={`icon-button branch-actions-toggle${branchActionsOpen ? ' active' : ''}${!branchActionsOpen && (branchQuery.trim() || syncing || snapshot.behind > 0) ? ' has-indicator' : ''}`} aria-label={branchActionsOpen ? '收起分支操作' : '展开分支操作'} aria-expanded={branchActionsOpen} title={branchActionsOpen ? '收起分支操作' : '展开分支操作（远程、对比、搜索、新建、获取、拉取）'} onClick={() => setBranchActionsOpen(open => !open)}><IconChevronLeft size={16} /></button></div>}</>} />
 
         <div className="workspace-footer"><span>{repo.gitVersion || snapshot.gitVersion}</span><span>拖动 <span className="footer-grip">⠿</span> 调整位置 · 拖动边框调整大小<span className="footer-divider">·</span><kbd>Ctrl K</kbd> 命令</span></div>
       </div> : <section className="repository-empty" aria-label="尚未打开仓库">

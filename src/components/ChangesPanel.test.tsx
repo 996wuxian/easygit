@@ -11,11 +11,11 @@ const file = (path: string, changes: Partial<GitFile> = {}): GitFile => ({ path,
 const files = [file('a.ts'), file('b.ts'), file('c.ts'), file('both.ts', { staged: true })];
 const stage = vi.fn(); const unstage = vi.fn(); const discard = vi.fn(); const commit = vi.fn(async () => true);
 let host: HTMLDivElement; let root: Root;
-function Harness({ entries = files, task = null }: { entries?: GitFile[]; task?: RepositoryTask | null }) {
+function Harness({ entries = files, task = null, canPush = false }: { entries?: GitFile[]; task?: RepositoryTask | null; canPush?: boolean }) {
   const [message, setMessage] = useState('');
   const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState<{ path: string; staged: boolean } | null>(null);
-  return <><ChangesSearch query={filter} onQueryChange={setFilter} /><ChangesPanel snapshot={{ ...emptyRepository(), files: entries }} filter={filter} selected={preview?.path ?? null} selectedStaged={preview?.staged} message={message} onMessageChange={setMessage} onSelect={(path, staged) => setPreview({ path, staged })} onStage={stage} onUnstage={unstage} onDiscard={discard} onResolveConflict={() => {}} onCommit={commit} canPush pushTitle="推送" onPush={() => {}} onGenerateCommitMessage={() => {}} generatingCommitMessage={false} busy={Boolean(task)} activeOperation={task} /></>;
+  return <><ChangesSearch query={filter} onQueryChange={setFilter} /><ChangesPanel snapshot={{ ...emptyRepository(), files: entries }} filter={filter} selected={preview?.path ?? null} selectedStaged={preview?.staged} message={message} onMessageChange={setMessage} onSelect={(path, staged) => setPreview({ path, staged })} onStage={stage} onUnstage={unstage} onDiscard={discard} onResolveConflict={() => {}} onCommit={commit} canPush={canPush} pushTitle="推送" onPush={() => {}} onGenerateCommitMessage={() => {}} generatingCommitMessage={false} busy={Boolean(task)} activeOperation={task} /></>;
 }
 function button(label: string) { return Array.from(host.querySelectorAll('button')).find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label)!; }
 async function choose(path: string, options: MouseEventInit = {}, staged = false) {
@@ -80,46 +80,51 @@ describe('文件批量操作', () => {
 });
 
 describe('提交表单反馈', () => {
-  it('有未解决冲突时明确提示，并阻止快捷键提交', async () => {
+  it('有未解决冲突时通过提示说明禁用提交，并阻止快捷键提交，不渲染底部提示文字', async () => {
     await input('textarea', 'should not commit');
     await act(async () => root.render(<Harness entries={[file('a.ts', { staged: true }), file('conflict.ts', { conflicted: true })]} />));
-    expect(host.querySelector('#commit-disabled-reason')?.textContent).toBe('请先解决冲突文件');
+    expect(host.querySelector('#commit-disabled-reason')).toBeNull();
+    expect(button('提交更改').title).toBe('请先解决冲突文件');
+    expect(button('提交更改').disabled).toBe(true);
     await act(async () => host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })));
     expect(commit).not.toHaveBeenCalled();
   });
-  it('显示禁用原因，满足暂存和信息条件后才提交，成功清空草稿', async () => {
-    expect(host.querySelector('#commit-disabled-reason')?.textContent).toBe('请填写提交信息');
-    await input('textarea', 'feat: improve UX\n\nDetails');
+  it('满足暂存和信息条件时显示提交图标按钮，提交成功后切换为推送按钮', async () => {
     expect(host.querySelector('#commit-disabled-reason')).toBeNull();
-    await act(async () => host.querySelector<HTMLTextAreaElement>('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })));
+    expect(button('提交更改').disabled).toBe(true);
+    expect(button('提交更改').title).toBe('请填写提交信息');
+    await act(async () => root.render(<Harness canPush />));
+    expect(host.querySelector('[aria-label="推送当前分支"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="提交更改"]')).toBeNull();
+    await input('textarea', 'feat: improve UX\n\nDetails');
+    expect(host.querySelector('[aria-label="提交更改"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="推送当前分支"]')).toBeNull();
+    expect(button('提交更改').disabled).toBe(false);
+    await act(async () => button('提交更改').click());
     expect(commit).toHaveBeenCalledWith('feat: improve UX\n\nDetails');
     expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
-    await act(async () => root.render(<Harness entries={[file('a.ts')]} />));
-    expect(host.querySelector('#commit-disabled-reason')?.textContent).toBe('请先暂存要提交的文件');
+    expect(host.querySelector('[aria-label="推送当前分支"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="提交更改"]')).toBeNull();
   });
   it('暂存、推送期间不把提交按钮显示成正在提交', async () => {
     await act(async () => root.render(<Harness task={{ kind: 'stage', label: '正在暂存 2 个文件…' }} />));
     expect(host.querySelector('.commit-button .spin')).toBeNull();
-    expect(host.querySelector('#commit-disabled-reason')?.textContent).toBe('正在暂存 2 个文件…');
-    await act(async () => root.render(<Harness task={{ kind: 'push', label: '正在推送当前分支…' }} />));
+    expect(button('提交更改').title).toBe('正在暂存 2 个文件…');
+    await act(async () => root.render(<Harness canPush task={{ kind: 'push', label: '正在推送当前分支…' }} />));
     expect(host.querySelector('.push-commit-button .spin')).not.toBeNull();
     expect(host.querySelector('.commit-button .spin')).toBeNull();
     await act(async () => root.render(<Harness task={{ kind: 'commit', label: '正在创建提交…' }} />));
     expect(host.querySelector('.commit-button .spin')).not.toBeNull();
   });
-  it('提交框随内容增高且有限高，清空并失焦后恢复紧凑高度', async () => {
+  it('提交框默认增高、随内容增高且有限高，清空后恢复默认高度', async () => {
     const node = host.querySelector<HTMLTextAreaElement>('textarea')!;
     let measured = 110;
     vi.spyOn(node, 'scrollHeight', 'get').mockImplementation(() => measured);
     await input('textarea', 'title\n\nbody');
     expect(node.style.height).toBe('112px');
     measured = 1000; await input('textarea', 'long body');
-    expect(node.style.height).toBe('143px');
+    expect(node.style.height).toBe('148px');
     measured = 20; await input('textarea', '');
-    expect(node.style.height).toBe('35px');
-    await act(async () => node.focus());
-    expect(node.style.height).toBe('71px');
-    await act(async () => node.blur());
-    expect(node.style.height).toBe('35px');
+    expect(node.style.height).toBe('78px');
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IconArrowDown, IconArrowUp, IconChevronsDown, IconCloud, IconGitBranch, IconHistory, IconFlag, IconX } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconChevronsDown, IconCloud, IconGitBranch, IconHistory, IconFlag, IconRefresh, IconX } from '@tabler/icons-react';
 import type { CommitAction, GitCommit, RepositorySnapshot } from '../../services/git';
 import { buildCommitGraph, cherryPickReason, commitStatus } from './model';
 import { CommitContextMenu } from './CommitContextMenu';
@@ -35,11 +35,14 @@ export function CommitSyncCounts({ snapshot }: { snapshot: Pick<RepositorySnapsh
   </span>;
 }
 
-export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onCherryPick }: {
+export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onCherryPick, headerManaged = false, scope, search }: {
   snapshot: RepositorySnapshot; onSelect: (commit: GitCommit) => void; busy: boolean;
   onAction: (commit: GitCommit, expectedHead: string, expectedBranch: string, action: CommitAction) => Promise<boolean>;
   notify: (message: string, error?: boolean) => void;
   onCherryPick?: (commit: GitCommit, expectedHead: string, expectedBranch: string) => Promise<boolean>;
+  headerManaged?: boolean;
+  scope?: string;
+  search?: string;
 }) {
   const [menu, setMenu] = useState<{ commit: GitCommit; x: number; y: number } | null>(null);
   const [confirmation, setConfirmation] = useState<{ commit: GitCommit; action: CommitDialogAction; head: string; branch: string } | null>(null);
@@ -49,12 +52,12 @@ export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onChe
   const runningRef = useRef(false);
   const overflow = useOverflowTooltip();
   useEffect(() => setMenu(null), [snapshot.path, snapshot.head]);
-  const history = useCommitHistory(snapshot);
+  const history = useCommitHistory(snapshot, headerManaged ? { scope, search } : undefined);
   const commits = history.commits;
   const graph = useMemo(() => buildCommitGraph(commits), [commits]);
   return <div className="commits-content">
-    <div className="history-tools"><SelectMenu className="history-branch-select" label="历史分支" listLabel="选择历史分支" value={history.scope} onChange={history.setScope}
-      options={[{ value: 'current', label: '当前分支与上游', icon: <IconHistory size={16} aria-hidden="true" /> }, ...snapshot.branches.map(branch => ({ value: branchKey(branch), label: `${branch.remote ? '远程' : '本地'} · ${branch.name}`, icon: branch.remote ? <IconCloud size={16} aria-hidden="true" /> : <IconGitBranch size={16} aria-hidden="true" /> }))]} /><input aria-label="搜索提交信息" placeholder="搜索提交信息…" value={history.search} onChange={event => history.setSearch(event.target.value)} maxLength={120} /></div>
+    {!headerManaged && <div className="history-tools"><SelectMenu className="history-branch-select" label="历史分支" listLabel="选择历史分支" value={history.scope} onChange={history.setScope}
+      options={[{ value: 'current', label: '当前分支与上游', icon: <IconHistory size={16} aria-hidden="true" /> }, ...snapshot.branches.map(branch => ({ value: branchKey(branch), label: `${branch.remote ? '远程' : '本地'} · ${branch.name}`, icon: branch.remote ? <IconCloud size={16} aria-hidden="true" /> : <IconGitBranch size={16} aria-hidden="true" /> }))]} /><input aria-label="搜索提交信息" placeholder="搜索提交信息…" value={history.search} onChange={event => history.setSearch(event.target.value)} maxLength={120} /></div>}
     {compareBase && <div className="history-compare-base" role="status" onMouseEnter={event => overflow.show(event.currentTarget, `${compareBase.hash}\n${compareBase.subject}`, 'strong', 'compare-base')} onMouseLeave={overflow.hide} aria-describedby={overflow.describedBy('compare-base')}>
       <IconFlag size={14} /><div><span>对比基准 · <code>{compareBase.shortHash}</code></span><strong>{compareBase.subject}</strong><small>右键另一条提交，选择“与基准提交对比”</small></div>
       <button className="icon-button" aria-label="清除对比基准" onClick={() => { overflow.hide(); setCompareBase(null); }}><IconX size={15} /></button>
@@ -91,7 +94,7 @@ export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onChe
     {history.error && <div className="history-range-note error-color" role="alert">{history.error}<button className="text-button" onClick={history.refresh}>刷新历史</button></div>}
     {!commits.length && !history.loading && !history.error && <div className="clean-state"><IconHistory size={28} stroke={1.3} /><strong>{history.paged ? '没有匹配提交' : '暂无提交'}</strong><span>{history.paged ? '试试其他关键词或分支' : '创建第一次提交后可查看记录'}</span></div>}
     </div>
-    <div className={`history-pagination${history.paged ? '' : ' history-pagination--more'}`}>{history.paged ? <><button aria-label="上一页提交" disabled={history.loading || history.offset === 0} onClick={history.previous}>上一页</button><span>{history.loading ? '正在读取…' : `第 ${Math.floor(history.offset / 25) + 1} 页`}</span><button aria-label="下一页提交" disabled={history.loading || history.nextOffset === null} onClick={history.next}>下一页</button><button onClick={history.refresh} disabled={history.loading}>刷新</button></> : commits.length >= 10 && <button type="button" className="history-more-link" onClick={history.expand}><span>更多历史</span><IconChevronsDown size={14} aria-hidden="true" /></button>}</div>
+    <div className={`history-pagination${history.paged ? '' : ' history-pagination--more'}`}>{history.paged ? <><button type="button" className="icon-button" aria-label="上一页提交" title="上一页" disabled={history.loading || history.offset === 0} onClick={history.previous}><IconChevronLeft size={16} /></button><span className="history-page-indicator">{history.loading ? '读取中…' : `第 ${Math.floor(history.offset / 25) + 1} 页`}</span><button type="button" className="icon-button" aria-label="下一页提交" title="下一页" disabled={history.loading || history.nextOffset === null} onClick={history.next}><IconChevronRight size={16} /></button><button type="button" className="icon-button" aria-label="刷新提交记录" title="刷新" disabled={history.loading} onClick={history.refresh}><IconRefresh size={15} className={history.loading ? 'spin' : undefined} /></button></> : commits.length >= 10 && <button type="button" className="history-more-link" onClick={history.expand}><span>更多历史</span><IconChevronsDown size={14} aria-hidden="true" /></button>}</div>
     {overflow.tooltip}
     {menu && <CommitContextMenu {...menu} snapshot={snapshot} busy={busy} onClose={() => setMenu(null)} onSelect={() => onSelect(menu.commit)} notify={notify}
       compareBase={compareBase} onMarkBase={() => setCompareBase(menu.commit)} onClearBase={() => setCompareBase(null)} onCompare={() => { if (compareBase) setComparison({ base: compareBase, target: menu.commit }); }}

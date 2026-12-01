@@ -1,9 +1,18 @@
 .commits-content, .commit-detail { --history-local: #3474bd; --history-remote: #8459b3; }
-.commits-content { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; padding: 4px 14px 8px; }
+.commits-content { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; padding: 4px 14px 2px; }
+.eg-panel--commits .eg-panel-header { flex-wrap: nowrap; gap: 8px; padding: 7px 14px; }
+.eg-panel--commits .eg-panel-heading { flex: 0 0 auto; gap: 7px; }
+.eg-panel--commits .eg-panel-header-actions { flex: 1 1 auto; flex-wrap: nowrap; justify-content: flex-end; gap: 4px; min-width: 0; max-width: none; }
+.eg-panel--commits .eg-panel-header-actions > .icon-button,
+.commit-header-tools > .icon-button { width: 28px; height: 28px; }
+.eg-panel--commits .eg-panel-drag-handle { width: 24px; }
+.commit-header-tools { display: flex; flex: 1 1 auto; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.history-header-select { flex: 0 1 148px; width: auto; min-width: 84px; max-width: 152px; }
+.history-header-select .select-trigger { height: 28px; padding: 0 8px; font-size: var(--text-xs, 12px); gap: 5px; border-radius: var(--radius-xs, 6px); }
 .commits-content > :not(.history-list) { flex-shrink: 0; }
 .commits-content > .history-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .commits-content > .history-pagination:empty { display: none; }
-.commits-content > .history-pagination--more { padding: 6px 0 2px; }
+.commits-content > .history-pagination--more { padding: 2px 0 1px; border-top: 0; }
 .history-pagination--more > .history-more-link { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; padding: 4px 10px; border: 0; border-radius: var(--radius-xs, 6px); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-xs, 12px); line-height: 18px; }
 .history-pagination--more > .history-more-link:hover { color: var(--text); background: var(--bg-soft); }
 .history-more-link > span { display: block; }
