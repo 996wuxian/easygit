@@ -405,8 +405,7 @@ export default function App({ onReady }: { onReady: () => void }) {
         onAdd={openRepositoryModal}
         onMove={moveWorkspace}
         actions={<>
-          {hasRepository && <span role="status" className={`workspace-status ${snapshot.files.length ? 'has-changes' : ''}`}><span className="tiny-dot" /><span className="workspace-status-label">{repo.activeOperation?.label ?? (repo.refreshing ? '正在刷新仓库状态…' : snapshot.operation ? snapshot.operation : snapshot.files.length ? '有未提交更改' : '工作区干净')}</span></span>}
-          <button className="topbar-search" onClick={() => setModal('commands')}><IconSearch size={15} /><span>搜索命令</span><kbd>Ctrl K</kbd></button>
+          <button className="icon-button topbar-search" aria-label="搜索命令" title="搜索命令或操作 · Ctrl K" onClick={() => setModal('commands')}><IconSearch size={16} /></button>
           <button className="primary-button open-repo-button" aria-label="打开项目所在文件夹" title={snapshot.path ? `打开项目所在文件夹：${snapshot.path}` : '请先打开一个项目'} disabled={!hasRepository} onClick={() => { void openProjectDirectory(); }}><IconFolderOpen size={15} /><span>打开文件夹</span></button>
         </>}
       />
