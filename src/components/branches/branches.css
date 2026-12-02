@@ -41,3 +41,7 @@ button.branch-row[aria-disabled="true"] { cursor: default; }
 .branch-action-target { margin: 0 0 16px; color: var(--text-muted); font-size: var(--text-sm, 13px); overflow-wrap: anywhere; }
 .branch-action-target > code { color: var(--text); }
 .branch-action-dialog .field-label > .text-field { display: block; margin-top: 8px; }
+.create-branch-fields { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 10px; }
+.create-branch-fields .select-trigger, .create-branch-fields .text-field { height: 42px; }
+.create-branch-name-preview { overflow-wrap: anywhere; }
+@media (max-width: 400px) { .create-branch-fields { grid-template-columns: minmax(0, 1fr); } }

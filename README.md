@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/Version-0.2.2-16885A?style=for-the-badge" alt="Version 0.2.2" />
+  <img src="https://img.shields.io/badge/Version-0.2.3-16885A?style=for-the-badge" alt="Version 0.2.3" />
 </p>
 
 <p align="center">

@@ -28,6 +28,13 @@ function button(label: string) {
   return node;
 }
 async function click(label: string) { await act(async () => button(label).click()); }
+async function selectPrefix(prefix: string) {
+  await click('分支前缀');
+  const option = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="选择分支前缀"] [role="option"]'))
+    .find(node => node.textContent === prefix);
+  if (!option) throw new Error(`找不到分支前缀：${prefix}`);
+  await act(async () => option.click());
+}
 async function openMenu(label: string, keyboard = false) {
   await act(async () => button(label).dispatchEvent(keyboard
     ? new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true })
@@ -57,6 +64,41 @@ afterEach(async () => {
 });
 
 describe('分支管理工作流', () => {
+  it('选择前缀后预览完整分支名并创建切换，空白名称无法提交', async () => {
+    const createBranch = vi.spyOn(git, 'createBranch').mockResolvedValue({ ...snapshot, branch: 'feature-企管后台支持短号搜索' });
+    await click('展开分支操作');
+    await click('创建分支');
+    expect(button('分支前缀').textContent).toBe('无');
+    await selectPrefix('feature-');
+    const dialog = document.querySelector('[aria-label="创建本地分支"]')!;
+    const input = dialog.querySelector('input')!;
+    await change(input, '   ');
+    expect(button('创建并切换').disabled).toBe(true);
+    expect(createBranch).not.toHaveBeenCalled();
+    await change(input, ' 企管后台支持短号搜索 ');
+    expect(dialog.querySelector('.create-branch-name-preview code')?.textContent).toBe('feature-企管后台支持短号搜索');
+    await click('创建并切换');
+    expect(createBranch).toHaveBeenCalledExactlyOnceWith(workspace.path, 'feature-企管后台支持短号搜索');
+    expect(document.querySelector('[aria-label="创建本地分支"]')).toBeNull();
+  });
+
+  it('粘贴已有相同前缀的名称不会重复添加，选择无可提交手写名称', async () => {
+    const createBranch = vi.spyOn(git, 'createBranch').mockResolvedValue({ ...snapshot, branch: 'manual/login' });
+    await click('展开分支操作');
+    await click('创建分支');
+    await selectPrefix('fix-');
+    const dialog = document.querySelector('[aria-label="创建本地分支"]')!;
+    const input = dialog.querySelector('input')!;
+    await change(input, 'fix-');
+    expect(button('创建并切换').disabled).toBe(true);
+    await change(input, 'fix-login');
+    expect(dialog.querySelector('.create-branch-name-preview code')?.textContent).toBe('fix-login');
+    await selectPrefix('无');
+    await change(input, 'manual/login');
+    await click('创建并切换');
+    expect(createBranch).toHaveBeenCalledExactlyOnceWith(workspace.path, 'manual/login');
+  });
+
   it('键盘打开菜单、重命名确认后更新分支列表，右键不会切换分支', async () => {
     vi.mocked(git.manageBranch).mockResolvedValue({ ...snapshot, branches: snapshot.branches.map(branch => branch.name === 'topic' ? { ...branch, name: 'feature/new' } : branch) });
     await openMenu('切换到 topic', true);
