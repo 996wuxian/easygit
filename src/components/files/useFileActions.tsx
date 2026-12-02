@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IconCopy, IconFolderOpen, IconLink, IconTrash } from '@tabler/icons-react';
+import { IconClipboard, IconCopy, IconFolderOpen, IconLink, IconTrash } from '@tabler/icons-react';
 import { project } from '../../services/project';
 import { ContextMenu } from '../ContextMenu';
 import { Dialog } from '../Dialog';
 
-type Entry = { path: string; directory: boolean };
+type Entry = { path: string; directory: boolean; blocked?: boolean };
 export interface FileActionsProps {
   busy?: boolean;
   notify?: (message: string, error?: boolean) => void;
   onDelete?: (file: string, directory: boolean) => Promise<boolean>;
+  onPaste?: (directory: string) => Promise<void>;
 }
 
 export function useFileActions(repository: string, props: FileActionsProps, onRefresh: () => void) {
@@ -22,7 +23,7 @@ export function useFileActions(repository: string, props: FileActionsProps, onRe
     setMenu(null); setWorking(true);
     try {
       if (action === 'reveal') await project.revealEntry(repository, entry.path);
-      else if (action === 'copy') { await project.copyEntry(repository, entry.path); notify('已复制，可在资源管理器中粘贴'); }
+      else if (action === 'copy') { await project.copyEntry(repository, entry.path); notify('已复制，可在项目目录或资源管理器中粘贴'); }
       else {
         const path = action === 'relative' ? entry.path : await project.entryPath(repository, entry.path);
         await navigator.clipboard.writeText(path);
@@ -40,7 +41,16 @@ export function useFileActions(repository: string, props: FileActionsProps, onRe
     catch (error) { notify(`删除失败：${String(error)}`, true); }
     finally { setWorking(false); }
   };
+  const paste = async (directory = '') => {
+    if (!props.onPaste || props.busy || working) return;
+    setMenu(null); setWorking(true);
+    try { await props.onPaste(directory); }
+    catch (error) { notify(`粘贴失败：${String(error)}`, true); }
+    finally { setWorking(false); }
+  };
   return {
+    paste,
+    pasteDisabled: Boolean(!props.onPaste || props.busy || working),
     open: (entry: Entry, x: number, y: number) => { if (!working) { setMessage(null); setMenu({ ...entry, x, y }); } },
     feedback: message && <div className="files-message" role={message.error ? 'alert' : 'status'}>{message.text}</div>,
     overlays: <>
@@ -50,6 +60,7 @@ export function useFileActions(repository: string, props: FileActionsProps, onRe
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'relative'); }}><IconLink size={16} />复制路径</button>
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'absolute'); }}><IconLink size={16} />复制绝对路径</button>
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'copy'); }}><IconCopy size={16} />复制</button>
+        {menu.directory && !menu.blocked && props.onPaste && <button type="button" role="menuitem" disabled={props.busy || working} onClick={() => { void paste(menu.path); }}><IconClipboard size={16} />粘贴</button>}
         <div className="context-menu-divider" role="separator" />
         <button type="button" role="menuitem" className="danger-action" disabled={props.busy || !props.onDelete} onClick={() => { setDeleting(menu); setMenu(null); }}><IconTrash size={16} />删除</button>
       </ContextMenu>}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { IconChevronRight, IconFileCode, IconFolder, IconFolderOpen, IconLock, IconPhoto, IconRefresh, IconSearch } from '@tabler/icons-react';
+import { IconChevronRight, IconClipboard, IconFileCode, IconFolder, IconFolderOpen, IconLock, IconPhoto, IconRefresh, IconSearch } from '@tabler/icons-react';
 import type { GitFile } from '../../services/git';
 import { project, type FilePosition, type FileSearchMode, type ProjectEntry, type ProjectListing } from '../../services/project';
 import { ProjectSearchResults } from './ProjectSearchResults';
@@ -101,7 +101,7 @@ function Entry({ entry, ...props }: DirectoryProps & { entry: ProjectEntry }) {
   </li>;
 }
 
-export function FileTree({ belowSearch, ...props }: TreeProps & { belowSearch?: ReactNode }) {
+export function FileTree({ belowSearch, showRootPaste, ...props }: TreeProps & { belowSearch?: ReactNode; showRootPaste?: boolean }) {
   const [showIgnored, setShowIgnored] = useState(false);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<FileSearchMode>('name');
@@ -126,6 +126,7 @@ export function FileTree({ belowSearch, ...props }: TreeProps & { belowSearch?: 
   const refreshKey = `${props.refreshKey}:${refresh}`;
   return <nav className="project-files" aria-label="项目文件浏览">
     <div className="files-toolbar">
+      {showRootPaste && props.onPaste && <button type="button" className="icon-button" aria-label="粘贴到项目根目录" title="粘贴到项目根目录" disabled={actions.pasteDisabled} onClick={() => { void actions.paste(); }}><IconClipboard size={16} /></button>}
       <div className="files-search-mode" role="group" aria-label="文件搜索方式"><button aria-pressed={mode === 'name'} onClick={() => setMode('name')}>文件名 / 路径</button><button aria-pressed={mode === 'content'} onClick={() => setMode('content')}>文件内容</button></div>
       <label className="file-filter"><IconSearch size={15} /><input aria-label="搜索项目文件" placeholder={mode === 'content' ? '搜索文件内容…' : '搜索文件名或路径…'} maxLength={256} value={query} onChange={event => setQuery(event.target.value)} /></label>
       <button className="icon-button" aria-label="刷新项目文件" title="刷新目录与搜索结果" onClick={() => setRefresh(value => value + 1)}><IconRefresh size={16} /></button>

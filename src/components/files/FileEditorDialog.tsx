@@ -13,7 +13,7 @@ function lineEndingLabel(lineEnding: ProjectLineEnding) {
   return lineEnding === 'mixed' ? '混合换行' : lineEnding.toUpperCase();
 }
 
-export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, onResolveConflict, onDelete, notify }: {
+export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, onResolveConflict, onDelete, onPaste, notify }: {
   editor: FileEditor; snapshot: RepositorySnapshot; busy: boolean; refreshKey: string;
   onOpen: (file: string, position?: FilePosition) => void; onResolveConflict: (file: string) => void;
 } & FileActionsProps) {
@@ -37,7 +37,7 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
   return <>
     <Dialog title="项目文件编辑器" className="file-editor-dialog" onClose={() => { void editor.close(); }}>
       <div className="file-editor-layout">
-        <aside className="file-editor-sidebar"><FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} refreshKey={refreshKey} revision={snapshot.revision} selected={doc?.file} onOpen={onOpen} busy={busy} onDelete={onDelete} notify={notify} belowSearch={openFiles} /></aside>
+        <aside className="file-editor-sidebar"><FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} refreshKey={refreshKey} revision={snapshot.revision} selected={doc?.file} onOpen={onOpen} busy={busy} onDelete={onDelete} onPaste={onPaste} notify={notify} belowSearch={openFiles} /></aside>
         <section className="file-editor-main" aria-label="文件内容">
           <div className="file-editor-toolbar">{image ? <IconPhoto size={17} /> : <IconFileCode size={17} />}<span className="editor-file-path" title={doc?.file}>{doc?.file ?? '读取文件'}</span>{editor.dirty && <span className="editor-dirty">未保存</span>}<button className="text-button" disabled={editor.saving || editor.loading || !doc} onClick={editor.reload} title="重新读取磁盘内容"><IconRefresh size={15} />重新读取</button>{editable && <button className="primary-button" disabled={!canSave} onClick={() => { void editor.save(); }}><IconDeviceFloppy size={16} />{editor.saving ? '正在保存' : '保存'}<kbd>Ctrl S</kbd></button>}</div>
           {editor.external && <div className="editor-notice" role="alert">磁盘文件已变化，草稿已保留。请复制需要的内容后重新读取，再核对修改。</div>}

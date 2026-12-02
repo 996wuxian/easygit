@@ -85,6 +85,9 @@ export default function App({ onReady }: { onReady: () => void }) {
     if (deleted) { editor.deleted(repository, file, directory); setFileTreeVersion(value => value + 1); }
     return deleted;
   };
+  const pasteProjectEntries = async (directory: string) => {
+    if (await repo.pasteProjectEntries(directory)) setFileTreeVersion(value => value + 1);
+  };
   const openFile = (file: string, position?: FilePosition) => {
     if (snapshot.files.some(entry => entry.path === file && entry.conflicted)) void (async () => {
       if (!await confirmPendingChanges()) return;
@@ -349,7 +352,7 @@ export default function App({ onReady }: { onReady: () => void }) {
       case 'stash': return <StashPanel key={snapshot.path} snapshot={snapshot} busy={busy} onSave={repo.saveStash} onAction={repo.actOnStash} />;
       case 'activity': return <ActivityPanel activities={repo.activities} />;
       case 'scripts': return <ScriptsPanel key={snapshot.path} snapshot={snapshot} notify={notify} onCountChange={updateScriptCount} />;
-      case 'files': return <FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} revealChanges={maximizedPanel === 'files'} changeTarget={fileChangeTarget} refreshKey={filesRefreshKey} revision={snapshot.revision} selected={editor.document?.file} onOpen={openFile} busy={busy} onDelete={deleteProjectEntry} notify={notify} />;
+      case 'files': return <FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} revealChanges={maximizedPanel === 'files'} showRootPaste={maximizedPanel === 'files'} changeTarget={fileChangeTarget} refreshKey={filesRefreshKey} revision={snapshot.revision} selected={editor.document?.file} onOpen={openFile} busy={busy} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />;
     }
   };
 
@@ -477,7 +480,7 @@ export default function App({ onReady }: { onReady: () => void }) {
     {modal === 'data-settings' && <DataStorageDialog onClose={closeModal} notify={notify} />}
     {modal === 'about' && <AboutDialog updates={updates} onClose={closeModal} />}
     {modal === 'project-notes' && hasRepository && <ProjectNotesDialog key={snapshot.path} path={snapshot.path} name={snapshot.name} onClose={closeModal} />}
-    {editor.visible && hasRepository && createPortal(<FileEditorDialog editor={editor} snapshot={snapshot} busy={busy} refreshKey={filesRefreshKey} onOpen={openFile} onResolveConflict={openFile} onDelete={deleteProjectEntry} notify={notify} />, document.body)}
+    {editor.visible && hasRepository && createPortal(<FileEditorDialog editor={editor} snapshot={snapshot} busy={busy} refreshKey={filesRefreshKey} onOpen={openFile} onResolveConflict={openFile} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />, document.body)}
 
     {mergeRequest && <BranchMergeDialog key={`${snapshot.path}:${mergeRequest.sourceRemote}:${mergeRequest.source}:${mergeRequest.targetRemote}:${mergeRequest.target}`} path={snapshot.path} source={mergeRequest.source} sourceRemote={mergeRequest.sourceRemote} target={mergeRequest.target} targetRemote={mergeRequest.targetRemote} busy={busy} hasChanges={snapshot.files.length > 0} operation={snapshot.operation} onClose={() => setMergeRequest(null)} onConfirm={(preview: MergePreview) => repo.merge(preview)} onSelectCommit={commit => { setCommitDetailStatus(`待合并提交 · ${mergeRequest.source} → ${mergeRequest.target}`); setSelectedCommit(commit); }} />}
 

@@ -90,7 +90,7 @@ pub struct SavedProjectText {
     pub refresh_error: Option<String>,
 }
 
-fn reparse(metadata: &fs::Metadata) -> bool {
+pub(super) fn reparse(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

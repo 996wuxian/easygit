@@ -158,6 +158,14 @@ async fn copy_project_entry(path: String, file: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn paste_project_entries(
+    path: String,
+    directory: String,
+) -> Result<git::PastedProjectEntries, String> {
+    blocking(move || git::paste_project_entries(&path, &directory)).await
+}
+
+#[tauri::command]
 async fn delete_project_entry(
     path: String,
     file: String,
@@ -583,6 +591,7 @@ pub fn run() {
             project_entry_path,
             reveal_project_entry,
             copy_project_entry,
+            paste_project_entries,
             delete_project_entry,
             save_project_file,
             run_project_script,

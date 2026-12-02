@@ -113,6 +113,37 @@ describe('侧栏直接打开隐藏面板', () => {
     expect(project.files).not.toHaveBeenCalled();
   });
 
+  it('仅最大化时显示根目录粘贴，目录菜单粘贴到选中目录并刷新文件树', async () => {
+    let added = false;
+    vi.mocked(project.files).mockImplementation(async (_path, directory = '') => ({
+      entries: directory === '' ? [{ name: 'docs', path: 'docs', directory: true, blocked: false, ignored: false }] :
+        added ? [{ name: 'pasted.txt', path: 'docs/pasted.txt', directory: false, blocked: false, ignored: false }] : [],
+      truncated: false,
+    }));
+    const paste = vi.spyOn(project, 'pasteEntries').mockImplementation(async (_path, directory) => {
+      if (directory === 'docs') added = true;
+      return { count: 1, pasteError: null, snapshot: null, refreshError: null };
+    });
+    await openWorkspace();
+    expect(host.querySelector('[aria-label="粘贴到项目根目录"]')).toBeNull();
+    await click('项目文件');
+    const tools = host.querySelector('[data-eg-panel="files"] .files-toolbar');
+    expect(tools?.firstElementChild?.getAttribute('aria-label')).toBe('粘贴到项目根目录');
+    await click('粘贴到项目根目录');
+    expect(paste).toHaveBeenCalledWith(workspace.path, '');
+
+    const menu = async (label: string) => {
+      await act(async () => button(label).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      return document.querySelector('[role="menu"][aria-label="项目文件操作"]')!;
+    };
+    await click('目录 docs');
+    expect((await menu('目录 docs')).textContent).toContain('粘贴');
+    await click('粘贴');
+    expect(paste).toHaveBeenLastCalledWith(workspace.path, 'docs');
+    expect(button('打开文件 docs/pasted.txt')).toBeTruthy();
+    expect((await menu('打开文件 docs/pasted.txt')).textContent).not.toContain('粘贴');
+  });
+
   it('在项目文件标题显示变更数，按目录顺序定位并重新展开折叠目录', async () => {
     vi.mocked(project.files).mockImplementation(async (_path, directory = '', showIgnored) => {
       const entries: [path: string, directory: boolean, ignored?: boolean][] = directory === '' ? [['src', true], ['docs', true], ['README.md', false]]

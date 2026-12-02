@@ -82,14 +82,33 @@ fn action_script(target: &Path, action: &str) -> String {
         };
         format!("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::{method}('{path}', [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin, [Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)")
     };
+    powershell_script(&body)
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn powershell_script(body: &str) -> String {
     format!("$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); try {{ {body} }} catch {{ [Console]::Error.Write($_.Exception.Message); exit 1 }}")
 }
 
 #[cfg(windows)]
 fn run_action(target: &Path, action: &str) -> Result<(), String> {
+    use std::time::Duration;
+    run_powershell(
+        &action_script(target, action),
+        Duration::from_secs(if action == "copy" { 15 } else { 120 }),
+        64 * 1024,
+    )
+    .map(|_| ())
+}
+
+#[cfg(windows)]
+pub(super) fn run_powershell(
+    script: &str,
+    timeout: std::time::Duration,
+    stdout_limit: usize,
+) -> Result<Vec<u8>, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use std::{os::windows::process::CommandExt, time::Duration};
-    let script = action_script(target, action);
+    use std::os::windows::process::CommandExt;
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let powershell =
         PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位 Windows 系统目录。")?)
@@ -106,20 +125,15 @@ fn run_action(target: &Path, action: &str) -> Result<(), String> {
         ])
         .creation_flags(0x08000000)
         .stdin(Stdio::null());
-    let result = crate::process::output_with_limit(
-        &mut command,
-        Duration::from_secs(if action == "copy" { 15 } else { 120 }),
-        64 * 1024,
-        64 * 1024,
-    )
-    .map_err(|error| format!("无法执行文件操作：{error}"))?;
+    let result = crate::process::output_with_limit(&mut command, timeout, stdout_limit, 64 * 1024)
+        .map_err(|error| format!("无法执行文件操作：{error}"))?;
     if !result.status.success() {
         return Err(format!(
             "文件操作失败：{}",
             String::from_utf8_lossy(&result.stderr).trim()
         ));
     }
-    Ok(())
+    Ok(result.stdout)
 }
 
 #[cfg(not(windows))]

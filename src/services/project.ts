@@ -8,6 +8,7 @@ export type ProjectLineEnding = 'lf' | 'crlf' | 'cr' | 'mixed';
 export interface ProjectText { content: string | null; revision: string; bom: boolean; lineEnding: ProjectLineEnding; readOnly?: boolean; reason: string | null; image?: ProjectImage | null }
 export interface SavedProjectText { file: ProjectText; snapshot: RepositorySnapshot | null; refreshError: string | null }
 export interface DeletedProjectEntry { snapshot: RepositorySnapshot | null; refreshError: string | null }
+export interface PastedProjectEntries { count: number; pasteError: string | null; snapshot: RepositorySnapshot | null; refreshError: string | null }
 export type FileSearchMode = 'name' | 'content';
 export interface FilePosition { line: number; column: number; length: number }
 export interface FileSearchMatch {
@@ -33,6 +34,7 @@ export const project = {
   entryPath: (path: string, file: string) => invokeCommand<string>('project_entry_path', { path, file }),
   revealEntry: (path: string, file: string) => invokeCommand<void>('reveal_project_entry', { path, file }),
   copyEntry: (path: string, file: string) => invokeCommand<void>('copy_project_entry', { path, file }),
+  pasteEntries: (path: string, directory: string) => invokeCommand<PastedProjectEntries>('paste_project_entries', { path, directory }),
   deleteEntry: (path: string, file: string, directory: boolean) => invokeCommand<DeletedProjectEntry>('delete_project_entry', { path, file, directory }),
   saveFile: (path: string, file: string, revision: string, content: string) => invokeCommand<SavedProjectText>('save_project_file', { path, file, revision, content }),
   scripts: (path: string) => invokeCommand<ProjectScriptsInfo>('read_project_scripts', { path }),

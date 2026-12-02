@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { emptyRepository, git, isDesktop, type BranchRequest, type CommitAction, type ConflictResolution, type DiffBlock, type MergePreview, type RepositorySnapshot, type PullResult, type StashEntry, type StashAction, type OperationRequest } from './git';
 import { appStorage } from './storage';
 import { formatCheckoutError, formatFetchError, formatPullError, formatStageError, gitErrorMessage } from './gitErrors';
-import { project, type ProjectText, type DeletedProjectEntry } from './project';
+import { project, type ProjectText, type DeletedProjectEntry, type PastedProjectEntries } from './project';
 import { confirmPendingChanges } from './pendingChanges';
 import type { CloneProgress, NewRepositoryRequest, RemoteRequest as ConfigureRemoteRequest } from './git';
 
@@ -252,10 +252,10 @@ export function useRepository(onReady: () => void) {
     };
   }, [hasRepository, snapshot.path, refresh]);
 
-  const run = useCallback(async (label: string | ((snapshot: RepositorySnapshot) => { message: string; error?: boolean }), operation: (path: string) => Promise<RepositorySnapshot>, formatError: (error: unknown) => string = String, task: RepositoryTask = { kind: 'operation', label: '正在执行仓库操作…' }) => {
+  const run = useCallback(async (label: string | ((snapshot: RepositorySnapshot) => { message: string; error?: boolean }), operation: (path: string) => Promise<RepositorySnapshot>, formatError: (error: unknown) => string = String, task: RepositoryTask = { kind: 'operation', label: '正在执行仓库操作…' }, { confirmDrafts = true } = {}) => {
     if (busyRef.current || !snapshotRef.current.path) return false;
     const expectedPath = snapshotRef.current.path;
-    if (!await confirmPendingChanges() || busyRef.current || snapshotRef.current.path !== expectedPath) return false;
+    if ((confirmDrafts && !await confirmPendingChanges()) || busyRef.current || snapshotRef.current.path !== expectedPath) return false;
     busyRef.current = true;
     setBusy(true);
     const current = snapshotRef.current;
@@ -311,6 +311,18 @@ export function useRepository(onReady: () => void) {
       outcome = await project.deleteEntry(path, file, directory);
       return outcome.snapshot ?? snapshotRef.current;
     }, gitErrorMessage, { kind: 'delete-file', label: `正在删除 ${file}…` });
+  };
+  const pasteProjectEntries = (directory: string) => {
+    let outcome: PastedProjectEntries;
+    const target = directory || '项目根目录';
+    return run(() => {
+      const warnings = [outcome.pasteError, outcome.refreshError && `Git 状态刷新失败：${outcome.refreshError}`].filter(Boolean);
+      const message = `已粘贴 ${outcome.count} 项到 ${target}`;
+      return { message: warnings.length ? `${message}，${warnings.join('，')}` : message, error: warnings.length > 0 };
+    }, async path => {
+      outcome = await project.pasteEntries(path, directory);
+      return outcome.snapshot ?? snapshotRef.current;
+    }, gitErrorMessage, { kind: 'paste-files', label: `正在粘贴到 ${target}…` }, { confirmDrafts: false });
   };
   const unstage = (paths: string[]) => run('已取消暂存', path => git.unstage(path, paths), undefined, { kind: 'unstage', label: `正在取消暂存 ${paths.length} 个文件…` });
   const discard = (paths: string[]) => run(paths.length === 1 ? '已撤回更改' : '已撤回所选文件的未暂存更改', path => git.discard(path, paths), undefined, { kind: 'discard', label: `正在撤回 ${paths.length} 个文件的更改…` });
@@ -406,5 +418,5 @@ export function useRepository(onReady: () => void) {
     return true;
   }, [notify]);
 
-  return { snapshot, recents, hasRepository, busy, activeOperation, refreshing, syncing: Boolean(remoteSync), notices, dismissNotice, activities, gitVersion, notify, open, setupRepository, configureRemote, refresh, saveFile, stage, deleteProjectEntry, unstage, discard, discardBlock, resolveConflict, commit, actOnCommit, cherryPick, checkout, createBranch, manageBranch, fetch, pull, push, merge, removeWorkspace, saveStash, actOnStash, actOnOperation };
+  return { snapshot, recents, hasRepository, busy, activeOperation, refreshing, syncing: Boolean(remoteSync), notices, dismissNotice, activities, gitVersion, notify, open, setupRepository, configureRemote, refresh, saveFile, stage, deleteProjectEntry, pasteProjectEntries, unstage, discard, discardBlock, resolveConflict, commit, actOnCommit, cherryPick, checkout, createBranch, manageBranch, fetch, pull, push, merge, removeWorkspace, saveStash, actOnStash, actOnOperation };
 }

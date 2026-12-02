@@ -13,6 +13,7 @@ mod conflicts;
 mod file_actions;
 mod file_search;
 mod files;
+mod project_paste;
 pub use file_actions::{
     copy_project_entry, delete_project_entry, project_entry_path, reveal_project_entry,
     DeletedProjectEntry,
@@ -22,6 +23,7 @@ pub use files::{
     list_project_files, read_project_file, save_project_file, ProjectListing, ProjectText,
     SavedProjectText,
 };
+pub use project_paste::{paste_project_entries, PastedProjectEntries};
 #[cfg(test)]
 mod conflicts_tests;
 pub use commit_actions::{act_on_commit, CommitAction};
