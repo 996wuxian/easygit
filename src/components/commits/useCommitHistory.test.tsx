@@ -41,19 +41,19 @@ afterEach(async () => {
 });
 
 describe('分支历史刷新', () => {
-  it('非当前远程分支移动后回到第一页并重新读取，而无关快照变化不触发查询', async () => {
+  it('非当前远程分支移动后从头读取，而无关快照变化不触发查询', async () => {
     await act(async () => history.setScope(branchKey(remote)));
     expect(history.commits[0].hash).toBe('old-tip');
     vi.mocked(git.history).mockResolvedValueOnce(page('old-page', 50));
-    await act(async () => history.next());
-    expect(history.offset).toBe(25);
+    await act(async () => history.loadMore());
+    expect(history.commits.map(commit => commit.hash)).toEqual(['old-tip', 'old-page']);
     expect(vi.mocked(git.history).mock.lastCall?.[1]).toMatchObject({ offset: 25, expectedKey: 'old-tip' });
     await render({ ...initial, files: [] });
     expect(git.history).toHaveBeenCalledTimes(2);
     vi.mocked(git.history).mockResolvedValueOnce(page('new-tip'));
     await render({ ...initial, branches: [{ ...remote, head: 'new-tip' }] });
-    expect(history.offset).toBe(0);
     expect(history.commits[0].hash).toBe('new-tip');
+    expect(history.commits).toHaveLength(1);
     expect(vi.mocked(git.history).mock.lastCall?.[1]).toMatchObject({ offset: 0, expectedKey: null, reference: { name: remote.name, remote: true } });
   });
 
@@ -84,5 +84,35 @@ describe('分支历史刷新', () => {
     expect(history.commits).toEqual([]);
     expect(history.error).toBeNull();
     expect(git.history).not.toHaveBeenCalled();
+  });
+
+  it('连续触底只请求一次，加载失败保留已有提交，重试追加并去重', async () => {
+    const recent = Array.from({ length: 10 }, (_, i) => commit(`commit-${i}`));
+    await render({ ...initial, commits: recent });
+    expect(history.commits).toEqual(recent);
+    expect(git.history).not.toHaveBeenCalled();
+    vi.mocked(git.history).mockResolvedValueOnce({ commits: recent, nextOffset: 25, key: 'cursor' });
+    await act(async () => { history.loadMore(); history.loadMore(); });
+    expect(git.history).toHaveBeenCalledTimes(1);
+    vi.mocked(git.history).mockRejectedValueOnce('读取失败');
+    await act(async () => history.loadMore());
+    expect(history.commits).toEqual(recent);
+    expect(history.error).toContain('读取失败');
+    vi.mocked(git.history).mockResolvedValueOnce({ commits: [recent[9], commit('earlier')], nextOffset: null, key: 'cursor' });
+    await act(async () => history.retry?.());
+    expect(git.history).toHaveBeenLastCalledWith(initial.path, expect.objectContaining({ offset: 25, expectedKey: 'cursor' }));
+    expect(history.commits.map(commit => commit.hash)).toEqual([...recent.map(commit => commit.hash), 'earlier']);
+    expect(history.hasMore).toBe(false);
+  });
+
+  it('游标失效后可从头刷新历史', async () => {
+    await act(async () => history.setScope(branchKey(remote)));
+    vi.mocked(git.history).mockRejectedValueOnce('分支历史已变化，请刷新后再加载更多提交。');
+    await act(async () => history.loadMore());
+    expect(history.commits[0].hash).toBe('old-tip');
+    vi.mocked(git.history).mockResolvedValueOnce(page('updated'));
+    await act(async () => history.retry?.());
+    expect(git.history).toHaveBeenLastCalledWith(initial.path, expect.objectContaining({ offset: 0, expectedKey: null }));
+    expect(history.commits.map(commit => commit.hash)).toEqual(['updated']);
   });
 });

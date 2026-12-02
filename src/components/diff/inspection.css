@@ -17,10 +17,6 @@
 .history-tools input { min-width: 0; width: 100%; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); border-radius: var(--radius-sm, 8px); font: inherit; font-size: var(--text-sm, 13px); padding: 0 11px; }
 .history-tools { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(120px, 1.3fr); align-items: center; gap: 8px; padding: 8px 0 6px; }
 .history-tools input { height: 34px; border-radius: var(--radius-sm, 8px); }
-.history-pagination { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 0 2px; border-top: 1px solid var(--border); font-size: var(--text-xs, 12px); color: var(--text-muted); }
-.history-pagination > .icon-button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-xs, 6px); color: var(--text-muted); }
-.history-pagination > .icon-button:not(:disabled):hover { color: var(--text); background: var(--bg-soft); }
-.history-page-indicator { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 .operation-banner { display: flex; align-items: center; gap: 14px; border: 1px solid var(--border); background: var(--bg-card); border-radius: var(--radius-md, 12px); padding: 14px 16px; margin: 0 0 16px; font-size: var(--text-sm, 13px); box-shadow: var(--shadow-card); }
 .operation-banner > div:first-child { flex: 1; min-width: 0; }
 .operation-banner p { margin: 5px 0 0; color: var(--text-muted); font-size: var(--text-xs, 12px); }

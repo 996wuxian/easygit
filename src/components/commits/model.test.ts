@@ -36,16 +36,81 @@ describe('commit history presentation', () => {
   it('joins divergent tips at their common parent without inventing an edge between the tips', () => {
     const graph = buildCommitGraph([commit('local', ['base']), commit('remote', ['base'], false, true), commit('base', [])]);
     expect(graph.rows.map(row => row.column)).toEqual([0, 1, 0]);
-    expect(graph.width).toBe(36);
-    expect(graph.rows[0].paths).toEqual(['M12 28C12 42 12 42 12 56']);
-    expect(graph.rows[1].paths).toContain('M24 28C24 42 12 42 12 56');
-    expect(graph.rows[2].paths).toEqual(['M12 0V28']);
+    expect(graph.rows[0].parents).toEqual([{ d: 'M10 28V56', color: 0, curved: false }]);
+    expect(graph.rows[1].tracks).toEqual([{ d: 'M10 0V56', color: 0 }]);
+    expect(graph.rows[1].parents).toEqual([{ d: 'M21 28V56', color: 1, curved: false }]);
+    expect(graph.rows[2].tracks).toEqual([{ d: 'M10 0V28', color: 0 }]);
+    expect(graph.rows[2].joins).toEqual([{ d: 'M21 0V11C21 18 10 22 10 28', color: 1, curved: true }]);
   });
 
   it('shows both parents of a merge and handles empty histories', () => {
-    const graph = buildCommitGraph([commit('merge', ['first', 'second']), commit('first', ['base']), commit('second', ['base']), commit('base', [])]);
-    expect(graph.rows[0].paths).toHaveLength(2);
-    expect(graph.rows.map(row => row.column)).toEqual([0, 0, 1, 0]);
+    const graph = buildCommitGraph([commit('merge', ['first', 'side-tip']), commit('first', ['base']), commit('side-tip', ['side-root']), commit('side-root', ['base']), commit('base', [])]);
+    expect(graph.rows[0].parents).toHaveLength(2);
+    expect(graph.rows.map(row => row.column)).toEqual([0, 0, 1, 1, 0]);
+    const sideColor = graph.rows[0].parents[1].color;
+    expect(sideColor).not.toBe(graph.rows[0].color);
+    expect(graph.rows[1].tracks).toContainEqual({ d: 'M21 0V56', color: sideColor });
+    expect(graph.rows.slice(2, 4).map(row => row.color)).toEqual([sideColor, sideColor]);
+    expect(graph.rows[2].parents[0].color).toBe(sideColor);
+    expect(graph.rows[3].parents[0].color).toBe(sideColor);
+    expect(graph.rows[4].color).toBe(0);
     expect(buildCommitGraph([])).toEqual({ width: 24, rows: [] });
+  });
+
+  it('keeps passing branches in place and reuses the freed column on successive merges', () => {
+    const graph = buildCommitGraph([
+      commit('m1', ['m2', 'short-1', 'long', 'outside']),
+      commit('short-1', ['old']),
+      commit('m2', ['m3', 'short-2']),
+      commit('short-2', ['m3']),
+      commit('m3', ['base', 'short-3']),
+      commit('short-3', ['base']),
+      commit('long', ['base']),
+      commit('base', []),
+    ]);
+    expect(graph.rows.map(row => row.column)).toEqual([0, 1, 0, 1, 0, 1, 2, 0]);
+    for (const row of graph.rows.slice(1, 6)) {
+      expect(row.tracks).toContainEqual({ d: 'M32 0V56', color: graph.rows[6].color });
+    }
+    expect(new Set([1, 3, 5, 6].map(index => graph.rows[index].color)).size).toBe(4);
+    expect(graph.width).toBe(46);
+    expect(graph.rows[0].parents).toHaveLength(3);
+    expect(graph.rows[0].continuations).toHaveLength(1);
+  });
+
+  it('shows omitted parents locally without allocating lanes or connecting unrelated search results', () => {
+    const graph = buildCommitGraph([
+      commit('merge', ['main', 'hidden-a', 'hidden-b']),
+      commit('main', ['older']),
+      commit('match', ['unmatched']),
+    ]);
+    expect(graph.width).toBe(24);
+    expect(graph.rows.every(row => row.column === 0)).toBe(true);
+    expect(graph.rows[0].parents).toHaveLength(1);
+    expect(graph.rows[0].continuations).toHaveLength(1);
+    expect(graph.rows[1].parents).toEqual([]);
+    expect(graph.rows[1].continuations).toEqual([{ d: 'M10 34V43', color: 0 }]);
+    expect(graph.rows[2].tracks).toEqual([]);
+  });
+
+  it('draws successive merges into the same branch on distinct routes and joins at the shared commit', () => {
+    const graph = buildCommitGraph([
+      commit('merge-new', ['merge-old', 'side-new']),
+      commit('side-new', ['side-old']),
+      commit('merge-old', ['base', 'side-old']),
+      commit('side-old', ['base']),
+      commit('base', []),
+    ]);
+    const [newer, sideTip, older, shared, base] = graph.rows;
+    const feature = newer.parents[1].color;
+    const mergeRoute = older.parents[1].color;
+    expect(mergeRoute).not.toBe(feature);
+    expect(sideTip.color).toBe(feature);
+    expect(older.tracks).toContainEqual({ d: 'M21 0V56', color: feature });
+    expect(older.parents[1].d).toBe('M10 28C10 34 32 38 32 45V56');
+    expect(shared.color).toBe(feature);
+    expect(shared.joins).toEqual([{ d: 'M32 0V11C32 18 21 22 21 28', color: mergeRoute, curved: true }]);
+    expect(base.joins[0].color).toBe(feature);
+    expect(sideTip.width).toBeLessThan(shared.width);
   });
 });

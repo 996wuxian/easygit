@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/Version-0.2.4-16885A?style=for-the-badge" alt="Version 0.2.4" />
+  <img src="https://img.shields.io/badge/Version-0.2.5-16885A?style=for-the-badge" alt="Version 0.2.5" />
 </p>
 
 <p align="center">
@@ -55,7 +55,7 @@
 | **检查并提交改动** | 分开查看工作区和暂存区；筛选、多选和批量暂存文件；预览后按文件或变更块撤回；按仓库自动保存提交草稿、提交并推送。 |
 | **比较代码** | 统一差异或全屏左右比对；同步滚动、搜索差异、跳转变更块；悬停或点击代码行查看逐行作者与提交信息（Blame）；查看文件差异并预览暂存或撤回操作。 |
 | **管理分支与远程** | 创建、切换、重命名和删除本地分支，浏览远程跟踪分支，设置上游；搜索分支、比较分支并拖动预览合并。远程配置支持添加、修改和移除。 |
-| **查看提交历史** | 提交图、分支范围筛选、提交信息搜索和分页；查看提交详情、比较任意两个提交、拣选或反向提交，也可撤回尚未推送的末次提交。 |
+| **查看提交历史** | 提交图、分支范围筛选、提交信息搜索和触底加载；查看提交详情、比较任意两个提交、拣选或反向提交，也可撤回尚未推送的末次提交。 |
 | **处理冲突与 stash** | 按块保留当前版本、传入版本或双方，也可手动编辑结果；暂存后继续或取消 merge、rebase、cherry-pick、revert。stash 支持未跟踪文件、差异预览和恢复。 |
 | **浏览项目并运行脚本** | 文件树支持文件名、路径和内容搜索，最大化查看时统计变更文件数并支持逐个定位；内置文本编辑器（支持只读查看混合或旧式换行文件）与图片预览，支持复制路径、系统定位和回收站删除；读取根目录 `package.json` 脚本并在独立终端执行。 |
 | **布置自己的工作台** | 八种面板可显示、隐藏、换位、缩放和最大化，布局自动保存；顶部横向仓库标签栏支持多项目切换与长按拖拽排序。支持项目笔记、浅色／深色主题、系统托盘和单实例运行。 |

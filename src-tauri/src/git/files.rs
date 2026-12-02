@@ -55,7 +55,7 @@ pub struct ProjectImage {
     pub size: usize,
 }
 
-fn image_mime(file: &str) -> Option<&'static str> {
+pub(super) fn image_mime(file: &str) -> Option<&'static str> {
     match Path::new(file)
         .extension()?
         .to_str()?

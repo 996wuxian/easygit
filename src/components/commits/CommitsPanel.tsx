@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconChevronsDown, IconCloud, IconGitBranch, IconHistory, IconFlag, IconRefresh, IconX } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconCloud, IconGitBranch, IconHistory, IconFlag, IconLoader2, IconX } from '@tabler/icons-react';
 import type { CommitAction, GitCommit, RepositorySnapshot } from '../../services/git';
-import { buildCommitGraph, cherryPickReason, commitStatus } from './model';
+import { buildCommitGraph, cherryPickReason, commitGraphRowHeight, commitStatus } from './model';
 import { CommitContextMenu } from './CommitContextMenu';
 import { CommitActionDialog, type CommitDialogAction } from './CommitActionDialog';
 import { CommitCompareDialog } from './CommitCompareDialog';
@@ -53,8 +53,27 @@ export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onChe
   const overflow = useOverflowTooltip();
   useEffect(() => setMenu(null), [snapshot.path, snapshot.head]);
   const history = useCommitHistory(snapshot, headerManaged ? { scope, search } : undefined);
+  const list = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const autoLoad = typeof IntersectionObserver !== 'undefined';
+  const { loadMore, hasMore, loading, error } = history;
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = 0; }, [history.context]);
+  useEffect(() => {
+    const root = list.current;
+    const end = sentinel.current;
+    if (!autoLoad || !hasMore || loading || error || !root || !end) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        loadMore();
+      }
+    }, { root, rootMargin: '0px 0px 64px 0px' });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [autoLoad, hasMore, loading, error, loadMore]);
   const commits = history.commits;
   const graph = useMemo(() => buildCommitGraph(commits), [commits]);
+  const commitsByHash = useMemo(() => new Map(commits.map(commit => [commit.hash, commit])), [commits]);
   return <div className="commits-content">
     {!headerManaged && <div className="history-tools"><SelectMenu className="history-branch-select" label="历史分支" listLabel="选择历史分支" value={history.scope} onChange={history.setScope}
       options={[{ value: 'current', label: '当前分支与上游', icon: <IconHistory size={16} aria-hidden="true" /> }, ...snapshot.branches.map(branch => ({ value: branchKey(branch), label: `${branch.remote ? '远程' : '本地'} · ${branch.name}`, icon: branch.remote ? <IconCloud size={16} aria-hidden="true" /> : <IconGitBranch size={16} aria-hidden="true" /> }))]} /><input aria-label="搜索提交信息" placeholder="搜索提交信息…" value={history.search} onChange={event => history.setSearch(event.target.value)} maxLength={120} /></div>}
@@ -62,11 +81,21 @@ export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onChe
       <IconFlag size={14} /><div><span>对比基准 · <code>{compareBase.shortHash}</code></span><strong>{compareBase.subject}</strong><small>右键另一条提交，选择“与基准提交对比”</small></div>
       <button className="icon-button" aria-label="清除对比基准" onClick={() => { overflow.hide(); setCompareBase(null); }}><IconX size={15} /></button>
     </div>}
-    <div className="history-list">{commits.map((commit, index) => {
+    <div className="history-list" ref={list} aria-busy={loading}>{commits.map((commit, index) => {
       const status = commitStatus(commit, snapshot.hasUpstream);
+      const graphRow = graph.rows[index];
+      const connections = [...graphRow.joins, ...graphRow.parents];
+      const nodeY = commitGraphRowHeight / 2;
+      const tip = commit.refs.length > 0;
+      const merge = commit.parents.length > 1;
       const formattedDate = formatCommitDate(commit.date);
-      const detail = `${commit.subject}\n${commit.author} · ${formattedDate.full}\n${status.label} · ${commit.hash}${commit.refs.length ? `\n${commit.refs.map(ref => `${ref.remote ? '远程' : '本地'}：${ref.name}`).join('\n')}` : ''}`;
-      const showTooltip = (row: HTMLButtonElement) => overflow.show(row, detail, '.history-row-title > strong, .history-author, .commit-ref > span', commit.hash);
+      const parents = merge ? commit.parents.map((hash, index) => {
+        const parent = commitsByHash.get(hash);
+        return `${index === 0 ? '主线父提交' : '合入父提交'} · ${parent?.shortHash ?? hash.slice(0, 8)}${parent ? ` ${parent.subject}` : ''}`;
+      }) : [];
+      const detail = [commit.subject, `${commit.author} · ${formattedDate.full}`, `${status.label} · ${commit.hash}`,
+        ...commit.refs.map(ref => `${ref.remote ? '远程' : '本地'}：${ref.name}`), ...parents].join('\n');
+      const showTooltip = (row: HTMLButtonElement) => overflow.show(row, detail, undefined, commit.hash);
       return <button className={`history-row ${status.kind}${compareBase?.hash === commit.hash ? ' compare-base' : ''}`} key={commit.hash} onClick={() => { overflow.hide(); onSelect(commit); }}
         aria-describedby={overflow.describedBy(commit.hash)}
         onMouseEnter={event => showTooltip(event.currentTarget)} onMouseLeave={overflow.hide}
@@ -80,21 +109,28 @@ export function CommitsPanel({ snapshot, onSelect, busy, onAction, notify, onChe
             setMenu({ commit, x: bounds.left + 24, y: bounds.bottom });
           }
         }}>
-        <svg className="history-graph" width={graph.width} height={56} aria-hidden="true">
-          {graph.rows[index].paths.map((path, key) => <path d={path} key={key} />)}
-          <circle cx={12 + graph.rows[index].column * 12} cy={28} r={commit.refs.length ? 5 : 3.5} className={commit.refs.length ? 'tip' : ''} />
+        <svg className="history-graph" width={graphRow.width} height={commitGraphRowHeight} aria-hidden="true">
+          {graphRow.tracks.map(track => <path d={track.d} key={track.d} className="graph-track" data-branch-color={track.color} />)}
+          {connections.filter(link => link.curved).map(link => <path d={link.d} key={link.d} className="graph-link-halo" />)}
+          {connections.map(link => <path d={link.d} key={link.d} className="graph-link" data-branch-color={link.color} />)}
+          {graphRow.continuations.map(link => <path d={link.d} key={link.d} className="graph-continuation" data-branch-color={link.color} />)}
+          <circle cx={graphRow.x} cy={nodeY} r={tip ? 4.6 : merge ? 3.8 : 3.2} className={tip ? 'graph-node tip' : 'graph-node'} data-branch-color={graphRow.color} />
+          {merge && <circle cx={graphRow.x} cy={nodeY} r={1.5} className="graph-merge-center" data-branch-color={graphRow.color} />}
         </svg>
         <span className="history-row-content"><span className="history-row-title"><strong>{commit.subject}</strong><CommitRefs commit={commit} /></span>
           <span className="history-row-meta"><span className="history-author">{commit.author}</span><time dateTime={commit.date}>{formattedDate.short}</time><span className={`commit-state ${status.kind}`}>{status.label}</span><code>{commit.shortHash}</code></span>
         </span>
       </button>;
     })}
-    {!history.paged && snapshot.head && !commits.some(commit => commit.hash === snapshot.head) && <div className="history-range-note">本地 {snapshot.branch} 的指向不在最近 10 条记录中</div>}
-    {!history.paged && snapshot.upstream && !commits.some(commit => commit.hash === snapshot.upstream?.hash) && <div className="history-range-note">{snapshot.upstream.name} 的指向不在最近 10 条记录中</div>}
-    {history.error && <div className="history-range-note error-color" role="alert">{history.error}<button className="text-button" onClick={history.refresh}>刷新历史</button></div>}
-    {!commits.length && !history.loading && !history.error && <div className="clean-state"><IconHistory size={28} stroke={1.3} /><strong>{history.paged ? '没有匹配提交' : '暂无提交'}</strong><span>{history.paged ? '试试其他关键词或分支' : '创建第一次提交后可查看记录'}</span></div>}
+    {!history.loaded && !history.filtered && snapshot.head && !commits.some(commit => commit.hash === snapshot.head) && <div className="history-range-note">本地 {snapshot.branch} 的指向不在最近 10 条记录中</div>}
+    {!history.loaded && !history.filtered && snapshot.upstream && !commits.some(commit => commit.hash === snapshot.upstream?.hash) && <div className="history-range-note">{snapshot.upstream.name} 的指向不在最近 10 条记录中</div>}
+    {error && <div className="history-range-note error-color" role="alert">{error}{history.retry && <button type="button" className="text-button" onClick={history.retry}>{history.stale ? '刷新历史' : '重试'}</button>}</div>}
+    {!commits.length && !loading && !error && <div className="clean-state"><IconHistory size={28} stroke={1.3} /><strong>{history.filtered ? '没有匹配提交' : '暂无提交'}</strong><span>{history.filtered ? '试试其他关键词或分支' : '创建第一次提交后可查看记录'}</span></div>}
+    {loading && <div className="history-load-status" role="status"><IconLoader2 className="spin" size={14} aria-hidden="true" />正在加载提交…</div>}
+    {!loading && !error && !hasMore && history.loaded && commits.length > 0 && <div className="history-load-status">已显示全部提交</div>}
+    {hasMore && !loading && !error && (autoLoad ? <div ref={sentinel} className="history-load-sentinel" aria-hidden="true" /> :
+      <div className="history-load-status"><button type="button" className="text-button" onClick={loadMore}>加载更多提交</button></div>)}
     </div>
-    <div className={`history-pagination${history.paged ? '' : ' history-pagination--more'}`}>{history.paged ? <><button type="button" className="icon-button" aria-label="上一页提交" title="上一页" disabled={history.loading || history.offset === 0} onClick={history.previous}><IconChevronLeft size={16} /></button><span className="history-page-indicator">{history.loading ? '读取中…' : `第 ${Math.floor(history.offset / 25) + 1} 页`}</span><button type="button" className="icon-button" aria-label="下一页提交" title="下一页" disabled={history.loading || history.nextOffset === null} onClick={history.next}><IconChevronRight size={16} /></button><button type="button" className="icon-button" aria-label="刷新提交记录" title="刷新" disabled={history.loading} onClick={history.refresh}><IconRefresh size={15} className={history.loading ? 'spin' : undefined} /></button></> : commits.length >= 10 && <button type="button" className="history-more-link" onClick={history.expand}><span>更多历史</span><IconChevronsDown size={14} aria-hidden="true" /></button>}</div>
     {overflow.tooltip}
     {menu && <CommitContextMenu {...menu} snapshot={snapshot} busy={busy} onClose={() => setMenu(null)} onSelect={() => onSelect(menu.commit)} notify={notify}
       compareBase={compareBase} onMarkBase={() => setCompareBase(menu.commit)} onClearBase={() => setCompareBase(null)} onCompare={() => { if (compareBase) setComparison({ base: compareBase, target: menu.commit }); }}

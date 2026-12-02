@@ -31,6 +31,8 @@ pub use conflicts::{read_conflict, resolve_conflict, ConflictFile, ConflictResol
 #[cfg(test)]
 mod checkout_tests;
 mod history;
+mod media_diff;
+pub use media_diff::read_file_media;
 mod inspect;
 mod merge;
 mod merge_target;

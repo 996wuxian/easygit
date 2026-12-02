@@ -81,7 +81,7 @@ pub fn history_page(path: &str, query: HistoryQuery) -> Result<HistoryPage, Stri
             .as_ref()
             .is_some_and(|expected| *expected != key)
         {
-            return Err("分支历史已变化，请刷新历史后再翻页。".into());
+            return Err("分支历史已变化，请刷新后再加载更多提交。".into());
         }
         let Some(scope) = scope else {
             return Ok(HistoryPage {

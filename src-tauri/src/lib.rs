@@ -233,6 +233,18 @@ async fn read_file_comparison(
 }
 
 #[tauri::command]
+async fn read_file_media(
+    path: String,
+    file: String,
+    staged: bool,
+    original: bool,
+) -> Result<tauri::ipc::Response, String> {
+    blocking(move || git::read_file_media(&path, &file, staged, original))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 async fn read_staged_diff(path: String) -> Result<String, String> {
     blocking(move || git::read_staged_diff(&path)).await
 }
@@ -599,6 +611,7 @@ pub fn run() {
             read_file_blame,
             cancel_file_blame,
             read_file_comparison,
+            read_file_media,
             read_staged_diff,
             generate_commit_message,
             stage_files,

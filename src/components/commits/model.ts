@@ -27,32 +27,93 @@ export function commitStatus(commit: GitCommit, hasUpstream: boolean) {
   return commit.remote ? { label: '待拉取', kind: 'incoming' } : { label: '待推送', kind: 'outgoing' };
 }
 
+export const commitGraphRowHeight = 56;
+const nodeY = commitGraphRowHeight / 2;
+const sideColors = 7;
+
 export function buildCommitGraph(commits: readonly GitCommit[]) {
-  let lanes: string[] = [];
-  let columns = 1;
-  const rows = commits.map(commit => {
-    let column = lanes.indexOf(commit.hash);
-    const newLane = column === -1;
-    if (newLane) { column = lanes.length; lanes.push(commit.hash); }
-    const before = [...lanes];
-    const after = lanes.filter(hash => hash !== commit.hash);
-    commit.parents.forEach((hash, index) => {
-      if (!after.includes(hash)) after.splice(Math.min(column + index, after.length), 0, hash);
+  const remaining = new Set(commits.map(commit => commit.hash));
+  const lanes: ({ hash: string; color: number; joining?: boolean } | null)[] = [];
+  let lastColumn = 0;
+  let nextColor = 1;
+  function vacantLane(after = -1, avoid = after) {
+    const right = lanes.findIndex((hash, index) => hash === null && index > after);
+    if (right >= 0) return right;
+    const left = lanes.findIndex((hash, index) => hash === null && index !== avoid);
+    return left >= 0 ? left : lanes.length;
+  }
+
+  const layout = commits.map(commit => {
+    const reserved = lanes.findIndex(lane => lane?.hash === commit.hash && !lane.joining);
+    const column = reserved >= 0 ? reserved : vacantLane();
+    const arrivals: { column: number; color: number }[] = [];
+    const passing = lanes.flatMap((lane, index) => {
+      if (!lane || index === column) return [];
+      const track = { column: index, color: lane.color };
+      if (lane.hash !== commit.hash) return [track];
+      arrivals.push(track);
+      return [];
     });
-    const paths: string[] = [];
-    const x = (index: number) => 12 + index * 12;
-    before.forEach((hash, index) => {
-      if (!(newLane && index === column)) paths.push(`M${x(index)} 0V28`);
-      if (hash !== commit.hash) {
-        paths.push(`M${x(index)} 28C${x(index)} 42 ${x(after.indexOf(hash))} 42 ${x(after.indexOf(hash))} 56`);
+    const usedColors = new Set([...passing, ...arrivals].map(lane => lane.color));
+    function takeColor() {
+      for (let attempt = 0; attempt < sideColors; attempt++) {
+        const candidate = nextColor;
+        nextColor = nextColor % sideColors + 1;
+        if (!usedColors.has(candidate)) { usedColors.add(candidate); return candidate; }
       }
+      const reused = nextColor;
+      nextColor = nextColor % sideColors + 1;
+      return reused;
+    }
+    const color = lanes[column]?.color ?? (column === 0 ? 0 : takeColor());
+    usedColors.add(color);
+    const links: { column: number; color: number }[] = [];
+    let firstOutside = false;
+    let mergeOutside = false;
+
+    remaining.delete(commit.hash);
+    // Keep every live lane in its column. Reuse gaps when new branches appear.
+    lanes[column] = null;
+    arrivals.forEach(track => { lanes[track.column] = null; });
+    [...new Set(commit.parents)].forEach((parent, index) => {
+      if (!remaining.has(parent)) {
+        if (index === 0) firstOutside = true;
+        else mergeOutside = true;
+        return;
+      }
+      const existing = lanes.findIndex(lane => lane?.hash === parent && !lane.joining);
+      // Give a shared parent its own approach so the two lines meet at its node.
+      const lane = index === 0 ? column : vacantLane(Math.max(column, existing), column);
+      const linkColor = index === 0 ? color : takeColor();
+      lanes[lane] = { hash: parent, color: linkColor, joining: existing >= 0 };
+      links.push({ column: lane, color: linkColor });
     });
-    commit.parents.forEach(hash => {
-      paths.push(`M${x(column)} 28C${x(column)} 42 ${x(after.indexOf(hash))} 42 ${x(after.indexOf(hash))} 56`);
-    });
-    columns = Math.max(columns, before.length, after.length);
-    lanes = after;
-    return { column, paths };
+    lastColumn = Math.max(lastColumn, column, ...links.map(link => link.column));
+    const rowColumn = Math.max(column, ...[...passing, ...arrivals, ...links].map(track => track.column));
+    const outsideColor = mergeOutside ? takeColor() : undefined;
+    return { column, rowColumn, color, hasIncoming: reserved >= 0, passing, arrivals, links, firstOutside, outsideColor };
   });
-  return { width: columns * 12 + 12, rows };
+
+  const spacing = Math.min(11, Math.max(7, Math.round(54 / Math.max(1, lastColumn))));
+  const x = (column: number) => 10 + column * spacing;
+  const rows = layout.map(({ column, rowColumn, color, hasIncoming, passing, arrivals, links, firstOutside, outsideColor }) => {
+    const nodeX = x(column);
+    const tracks = passing.map(lane => ({ d: `M${x(lane.column)} 0V${commitGraphRowHeight}`, color: lane.color }));
+    if (hasIncoming) tracks.push({ d: `M${nodeX} 0V${nodeY}`, color });
+    const parents = links.map(link => {
+      const endX = x(link.column);
+      const curved = link.column !== column;
+      const d = `M${nodeX} ${nodeY}${curved ? `C${nodeX} 34 ${endX} 38 ${endX} 45` : ''}V${commitGraphRowHeight}`;
+      return { d, color: link.color, curved };
+    });
+    const joins = arrivals.map(track => {
+      const startX = x(track.column);
+      return { d: `M${startX} 0V11C${startX} 18 ${nodeX} 22 ${nodeX} ${nodeY}`, color: track.color, curved: true };
+    });
+    const continuations: { d: string; color: number }[] = [];
+    if (firstOutside) continuations.push({ d: `M${nodeX} ${nodeY + 6}V43`, color });
+    if (outsideColor !== undefined) continuations.push({ d: `M${nodeX} ${nodeY}Q${nodeX} 36 ${nodeX + 6} 41`, color: outsideColor });
+    return { column, width: x(rowColumn) + 14, color, x: nodeX, tracks, parents, joins, continuations };
+  });
+  return { width: x(lastColumn) + 14, rows };
 }

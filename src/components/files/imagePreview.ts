@@ -1,6 +1,15 @@
-export function isImageFile(path: string): boolean {
-  return /\.(?:png|jpe?g|jfif|gif|webp|bmp|ico|avif|svg)$/i.test(path);
+const imageMimes: ReadonlyMap<string, string> = new Map([
+  ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['jfif', 'image/jpeg'],
+  ['gif', 'image/gif'], ['webp', 'image/webp'], ['bmp', 'image/bmp'], ['ico', 'image/x-icon'],
+  ['avif', 'image/avif'], ['svg', 'image/svg+xml'],
+]);
+
+export function imagePreviewMime(path: string): string | undefined {
+  const extension = /\.([^./]+)$/.exec(path)?.[1].toLowerCase();
+  return extension ? imageMimes.get(extension) : undefined;
 }
+
+export function isImageFile(path: string): boolean { return Boolean(imagePreviewMime(path)); }
 
 export function svgPreviewUrl(content: string): string {
   const bytes = new TextEncoder().encode(content);

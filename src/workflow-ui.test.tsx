@@ -144,20 +144,31 @@ describe('Git 工作流界面', () => {
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ operation: 'merge', token: 'merge-token', revision: 'version-1', head: hash, branch: 'main', action: 'continue' }));
   });
 
-  it('历史按需分页，搜索重置分页且忽略上一页迟到响应', async () => {
+  it('历史触底续载，搜索重置滚动位置且忽略旧列表迟到的响应', async () => {
     vi.useFakeTimers();
-    const oldPage = deferred<Awaited<ReturnType<typeof git.history>>>();
-    const history = vi.spyOn(git, 'history').mockImplementation(async (_path, query) => query.query ? { commits: [{ ...commit, subject: '搜索结果' }], nextOffset: null, key: 'search-key' } : query.offset ? oldPage.promise : { commits: [{ ...commit, subject: '第一页' }], nextOffset: 25, key: 'page-key' });
+    let intersection!: IntersectionObserverCallback;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) { intersection = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const reachBottom = () => act(async () => intersection([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    const oldBatch = deferred<Awaited<ReturnType<typeof git.history>>>();
+    const history = vi.spyOn(git, 'history').mockImplementation(async (_path, query) => query.query ? { commits: [{ ...commit, subject: '搜索结果' }], nextOffset: null, key: 'search-key' } : query.offset ? oldBatch.promise : { commits: [{ ...commit, subject: '首批提交' }], nextOffset: 25, key: 'history-key' });
     await render(<CommitsPanel snapshot={snapshot} busy={false} onAction={vi.fn()} onSelect={vi.fn()} notify={vi.fn()} />);
     expect(history).not.toHaveBeenCalled();
-    await click('更多历史'); await click('下一页提交');
-    expect(history).toHaveBeenLastCalledWith(snapshot.path, expect.objectContaining({ offset: 25, expectedKey: 'page-key' }));
-    expect(host.textContent).not.toContain('第一页');
+    await reachBottom(); await reachBottom();
+    expect(history).toHaveBeenLastCalledWith(snapshot.path, expect.objectContaining({ offset: 25, expectedKey: 'history-key' }));
+    expect(host.textContent).toContain('首批提交');
+    expect(host.textContent).toContain('正在加载提交');
+    const list = host.querySelector<HTMLElement>('.history-list')!;
+    list.scrollTop = 100;
     await change(host.querySelector<HTMLInputElement>('[aria-label="搜索提交信息"]')!, '需求');
     await act(async () => { vi.advanceTimersByTime(250); });
     expect(history).toHaveBeenLastCalledWith(snapshot.path, { reference: null, query: '需求', offset: 0, expectedKey: null });
-    await act(async () => oldPage.resolve({ commits: [{ ...commit, subject: '过期第二页' }], nextOffset: null, key: 'page-key' }));
-    expect(host.textContent).toContain('搜索结果'); expect(host.textContent).not.toContain('过期第二页');
-    expect(button('上一页提交').disabled).toBe(true);
+    await act(async () => oldBatch.resolve({ commits: [{ ...commit, subject: '过期提交' }], nextOffset: null, key: 'history-key' }));
+    expect(host.textContent).toContain('搜索结果'); expect(host.textContent).not.toContain('过期提交');
+    expect(list.scrollTop).toBe(0);
+    expect(host.querySelector('.history-load-sentinel')).toBeNull();
   });
 });

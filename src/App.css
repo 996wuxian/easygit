@@ -144,8 +144,9 @@ code, .mono { font-family: var(--mono); }
 .repository-remove:focus-visible { outline-offset: 1px; }
 .repository-add-button { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-muted); }
 .repository-add-button:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); background: var(--bg-card-hover); }
-.repository-tooltip { position: fixed; z-index: 1100; display: grid; gap: 4px; width: max-content; max-width: min(320px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid #ffffff24; border-radius: var(--radius-md); background: #22252b; color: #f6f7f9; box-shadow: var(--shadow-popover); pointer-events: none; }
-.repository-tooltip > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 600; }
+.repository-tooltip, .sidebar-tooltip { position: fixed; z-index: 1100; width: max-content; max-width: min(320px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid #ffffff24; border-radius: var(--radius-md); background: #22252b; color: #f6f7f9; box-shadow: var(--shadow-popover); pointer-events: none; }
+.repository-tooltip { display: grid; gap: 4px; }
+.repository-tooltip > strong, .sidebar-tooltip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 600; }
 .repository-tooltip > small { overflow-wrap: anywhere; color: #b6bcc8; font-size: var(--text-xs); line-height: 1.5; }
 
 .main-scroll { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }

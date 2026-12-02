@@ -14,20 +14,25 @@ pub struct FileComparison {
     pub modified_exists: bool,
 }
 
-fn read_object(root: &Path, mode: &str, oid: &str) -> Result<Vec<u8>, String> {
-    if mode == "160000" {
-        return Ok(format!("Subproject commit {oid}\n").into_bytes());
+pub(super) struct GitVersionObject {
+    pub mode: String,
+    pub oid: String,
+}
+
+fn read_object(root: &Path, object: GitVersionObject) -> Result<Vec<u8>, String> {
+    if object.mode == "160000" {
+        return Ok(format!("Subproject commit {}\n", object.oid).into_bytes());
     }
-    let size = run_text(root, &["cat-file", "-s", oid])?
+    let size = run_text(root, &["cat-file", "-s", &object.oid])?
         .parse::<usize>()
         .map_err(|_| "无法识别 Git 文件大小。")?;
     if size > MAX_SOURCE_BYTES {
         return Err("文件超过 2 MB，暂不支持全屏源码比对，请使用普通差异视图。".to_owned());
     }
-    run(root, &["cat-file", "blob", oid])
+    run(root, &["cat-file", "blob", &object.oid])
 }
 
-fn head_content(root: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn head_object(root: &Path, file: &str) -> Result<Option<GitVersionObject>, String> {
     if optional_text(root, &["rev-parse", "--verify", "HEAD"])?.is_none() {
         return Ok(None);
     }
@@ -42,13 +47,16 @@ fn head_content(root: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
         let header = String::from_utf8_lossy(&record[..tab]);
         let fields: Vec<_> = header.split_whitespace().collect();
         if fields.len() == 3 {
-            return read_object(root, fields[0], fields[2]).map(Some);
+            return Ok(Some(GitVersionObject {
+                mode: fields[0].to_owned(),
+                oid: fields[2].to_owned(),
+            }));
         }
     }
     Ok(None)
 }
 
-fn index_content(root: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn index_object(root: &Path, file: &str) -> Result<Option<GitVersionObject>, String> {
     let entries = run(root, &["ls-files", "--stage", "-z", "--", file])?;
     for record in entries.split(|byte| *byte == 0) {
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
@@ -61,7 +69,10 @@ fn index_content(root: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
         let fields: Vec<_> = header.split_whitespace().collect();
         // Stage 2 is our branch's version in an unresolved conflict.
         if fields.len() == 3 && matches!(fields[2], "0" | "2") {
-            return read_object(root, fields[0], fields[1]).map(Some);
+            return Ok(Some(GitVersionObject {
+                mode: fields[0].to_owned(),
+                oid: fields[1].to_owned(),
+            }));
         }
     }
     Ok(None)
@@ -126,6 +137,34 @@ pub(super) fn read_file_versions(
     file: &str,
     staged: bool,
 ) -> Result<FileVersions, String> {
+    let (original_path, history_path) = version_paths(root, file, staged)?;
+    let original = if staged {
+        head_object(root, &original_path)?
+    } else {
+        index_object(root, &original_path)?
+    }
+    .map(|object| read_object(root, object))
+    .transpose()?;
+    let modified = if staged {
+        index_object(root, file)?
+            .map(|object| read_object(root, object))
+            .transpose()?
+    } else {
+        working_content(root, file)?
+    };
+    Ok(FileVersions {
+        original,
+        modified,
+        original_path,
+        history_path,
+    })
+}
+
+pub(super) fn version_paths(
+    root: &Path,
+    file: &str,
+    staged: bool,
+) -> Result<(String, String), String> {
     let selected = file_status(root, file, true)?;
     let history_path = selected
         .as_ref()
@@ -140,22 +179,7 @@ pub(super) fn read_file_versions(
     } else {
         file
     };
-    let original = if staged {
-        head_content(root, original_path)?
-    } else {
-        index_content(root, original_path)?
-    };
-    let modified = if staged {
-        index_content(root, file)?
-    } else {
-        working_content(root, file)?
-    };
-    Ok(FileVersions {
-        original,
-        modified,
-        original_path: original_path.to_owned(),
-        history_path: history_path.to_owned(),
-    })
+    Ok((original_path.to_owned(), history_path.to_owned()))
 }
 
 // Compare snapshots already read by the caller, including unmerged index stages.

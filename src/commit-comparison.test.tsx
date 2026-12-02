@@ -44,6 +44,23 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('普通提交的文字完整显示时也能悬停和聚焦查看详情', async () => {
+  const [first, second] = host.querySelectorAll<HTMLButtonElement>('.history-row');
+  const title = first.querySelector('strong')!;
+  expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+  const tooltip = () => document.querySelector('[role="tooltip"]');
+  await act(async () => first.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  expect(tooltip()?.textContent).toContain(commits[0].hash);
+  expect(first.getAttribute('aria-describedby')).toBe(tooltip()?.id);
+  await act(async () => first.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
+  expect(tooltip()).toBeNull();
+  await act(async () => second.focus());
+  expect(tooltip()?.textContent).toContain(commits[1].hash);
+  expect(second.getAttribute('aria-describedby')).toBe(tooltip()?.id);
+  await act(async () => second.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(tooltip()).toBeNull();
+});
+
 describe('提交对比工作流', () => {
   it('选择两个提交后自动读取累计差异，可选择文件并交换方向', async () => {
     await menu(commits[0].subject); expect(button('与基准提交对比…').disabled).toBe(true); await click('设为对比基准');
@@ -62,14 +79,17 @@ describe('提交对比工作流', () => {
     expect(document.querySelector('[aria-label^="撤回变更块"]')).toBeNull();
   });
 
-  it('翻到其他历史记录后仍可与先前基准对比，关闭弹窗后可清除基准', async () => {
+  it('继续加载历史后仍可与先前基准对比，关闭弹窗后可清除基准', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const older = { ...commits[1], hash: 'b'.repeat(40), subject: '更早的提交' };
     await menu(commits[0].subject); await click('设为对比基准');
-    vi.spyOn(git, 'history').mockResolvedValue({ commits: [commits[1]], nextOffset: null, key: 'history-key' });
-    await click('更多历史');
-    expect(host.querySelectorAll('.history-row')).toHaveLength(1);
+    vi.spyOn(git, 'history').mockResolvedValueOnce({ commits, nextOffset: 25, key: 'history-key' })
+      .mockResolvedValueOnce({ commits: [older], nextOffset: null, key: 'history-key' });
+    await click('加载更多提交'); await click('加载更多提交');
+    expect(host.querySelectorAll('.history-row')).toHaveLength(commits.length + 1);
     expect(host.querySelector('.history-compare-base')?.textContent).toContain(commits[0].subject);
-    await menu(commits[1].subject); await click('与基准提交对比…');
-    expect(git.compareCommits).toHaveBeenCalledWith(workspace.path, commits[0].hash, commits[1].hash);
+    await menu(older.subject); await click('与基准提交对比…');
+    expect(git.compareCommits).toHaveBeenCalledWith(workspace.path, commits[0].hash, older.hash);
     await click('关闭对话框'); await click('清除对比基准');
     expect(host.querySelector('.history-compare-base')).toBeNull();
   });

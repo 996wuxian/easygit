@@ -112,6 +112,10 @@ export const git = {
   blame: (path: string, file: string, staged: boolean) => invokeCommand<FileBlame>('read_file_blame', { path, file, staged }),
   cancelBlame: (path: string) => invokeCommand<void>('cancel_file_blame', { path }),
   comparison: (path: string, file: string, staged: boolean) => invokeCommand<FileComparison>('read_file_comparison', { path, file, staged }),
+  fileMedia: async (path: string, file: string, staged: boolean, original: boolean): Promise<ArrayBuffer> => {
+    const bytes = await invokeCommand<ArrayBuffer | number[]>('read_file_media', { path, file, staged, original });
+    return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
+  },
   stagedDiff: (path: string) => invokeCommand<string>('read_staged_diff', { path }),
   stage: (path: string, files: string[]) => invokeCommand<RepositorySnapshot>('stage_files', { path, files }),
   unstage: (path: string, files: string[]) => invokeCommand<RepositorySnapshot>('unstage_files', { path, files }),
