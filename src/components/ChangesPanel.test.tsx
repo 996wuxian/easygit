@@ -34,6 +34,26 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it('仅在对应区域标记已删除的文件名，目录和冲突文件不显示删除线', async () => {
+  await act(async () => root.render(<Harness entries={[
+    file('src/pending.ts', { indexStatus: 'M', worktreeStatus: 'D', staged: true }),
+    file('src/staged.ts', { indexStatus: 'D', worktreeStatus: ' ', staged: true, unstaged: false }),
+    file('src/conflicted.ts', { indexStatus: 'D', worktreeStatus: 'D', conflicted: true }),
+  ]} />));
+
+  const pending = button('选择未暂存文件 src/pending.ts');
+  const staged = button('选择已暂存文件 src/staged.ts');
+  expect(pending.querySelector('.file-label strong del')?.textContent).toBe('pending.ts');
+  expect(staged.querySelector('.file-label strong del')?.textContent).toBe('staged.ts');
+  expect(pending.querySelector('.file-label small')?.textContent).toBe('src');
+  expect(pending.querySelector('.file-label small del')).toBeNull();
+  expect(pending.querySelector('.file-status')?.textContent).toBe('D');
+  const stagedModification = button('选择已暂存文件 src/pending.ts');
+  expect(stagedModification.querySelector('del')).toBeNull();
+  expect(stagedModification.querySelector('.file-status')?.textContent).toBe('M');
+  expect(button('选择未暂存文件 src/conflicted.ts').querySelector('del')).toBeNull();
+});
+
 describe('文件批量操作', () => {
   it('不显示复选框，Ctrl 取消选择不会留下预览选中背景，Shift 仍可连选', async () => {
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();

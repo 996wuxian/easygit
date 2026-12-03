@@ -94,13 +94,15 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
   function row(file: GitFile, isStaged: boolean) {
     const name = file.path.split('/').pop();
     const directory = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+    const change = isStaged ? file.indexStatus : file.worktreeStatus;
+    const status = file.conflicted ? '!' : file.untracked ? 'U' : change === 'A' || change === 'D' ? change : 'M';
     const isSelected = selection.staged === isStaged && chosenPaths.has(file.path);
     const isPreview = !anchor.current && selected === file.path && (selectedStaged === undefined || selectedStaged === isStaged);
     return <div className={`file-row${isSelected || isPreview ? ' selected' : ''}`} key={`${file.path}-${isStaged}`}>
       <button className="file-select" aria-label={`选择${isStaged ? '已暂存' : '未暂存'}文件 ${file.path}`} aria-pressed={isSelected} onClick={event => selectFile(file, isStaged, event)} title={`${file.path}\nCtrl 多选 · Shift 连选`}>
         <IconFileCode size={17} className="file-icon" />
-        <span className="file-label"><strong>{name}</strong><small>{directory || '仓库根目录'}</small></span>
-        <span className={`file-status ${file.untracked ? 'new' : file.conflicted ? 'conflict' : ''}`}>{file.conflicted ? '!' : file.untracked ? 'U' : file.indexStatus === 'A' ? 'A' : file.indexStatus === 'D' || file.worktreeStatus === 'D' ? 'D' : 'M'}</span>
+        <span className="file-label"><strong>{status === 'D' ? <del>{name}</del> : name}</strong><small>{directory || '仓库根目录'}</small></span>
+        <span className={`file-status ${status === 'U' ? 'new' : status === '!' ? 'conflict' : ''}`}>{status}</span>
       </button>
       {!isStaged && <button className="file-action icon-button discard-file-action" title={file.conflicted ? '冲突文件暂时无法撤回' : '撤回更改'} aria-label={`撤回更改 ${file.path}`} disabled={busy || file.conflicted} onClick={() => onDiscard([file.path], 'file')}><IconTrash size={15} /></button>}
       <button className="file-action icon-button" title={isStaged ? '取消暂存' : file.conflicted ? '打开冲突解决工具' : '暂存文件'} aria-label={`${isStaged ? '取消暂存' : file.conflicted ? '解决冲突' : '暂存'} ${file.path}`} disabled={busy} onClick={() => file.conflicted ? onResolveConflict(file.path) : isStaged ? onUnstage([file.path]) : onStage([file.path])}>{isStaged ? <IconMinus size={16} /> : file.conflicted ? <IconCode size={16} /> : <IconPlus size={16} />}</button>
