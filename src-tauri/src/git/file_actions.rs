@@ -380,7 +380,10 @@ mod tests {
         fs::write(root.join("src/existing.ts"), "ok").unwrap();
 
         let existing = project_entry_path(repo_path, "src/existing.ts").unwrap();
-        assert_eq!(existing, display_path(&root.join("src").join("existing.ts")));
+        assert_eq!(
+            existing,
+            display_path(&root.join("src").join("existing.ts"))
+        );
         assert_eq!(
             reveal_target(&root, "src/existing.ts").unwrap(),
             (root.join("src").join("existing.ts"), true)
@@ -404,8 +407,14 @@ mod tests {
         );
         assert!(reveal_target(&root, "removed/deleted.ts").is_err());
 
-        for invalid in ["", ".", "../outside", ".git/config", "src/existing.ts/child", "file:stream"]
-        {
+        for invalid in [
+            "",
+            ".",
+            "../outside",
+            ".git/config",
+            "src/existing.ts/child",
+            "file:stream",
+        ] {
             assert!(project_entry_path(repo_path, invalid).is_err(), "{invalid}");
             assert!(reveal_target(&root, invalid).is_err(), "{invalid}");
         }
