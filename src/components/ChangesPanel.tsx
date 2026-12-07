@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { IconArrowUp, IconCheck, IconChevronRight, IconCircleCheck, IconCode, IconFileCode, IconLoader2, IconMinus, IconPlus, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconCheck, IconChevronRight, IconCircleCheck, IconCode, IconFileCode, IconFolderOpen, IconLink, IconLoader2, IconMinus, IconPlus, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
 import type { GitFile, RepositorySnapshot } from '../services/git';
+import { project } from '../services/project';
 import type { RepositoryTask } from '../services/useRepository';
+import { ContextMenu } from './ContextMenu';
 import './panels.css';
 
 interface ChangesProps {
@@ -15,15 +17,18 @@ interface ChangesProps {
   canPush: boolean; pushTitle: string; onPush: () => void;
   onGenerateCommitMessage: () => void; generatingCommitMessage: boolean; busy: boolean;
   activeOperation?: RepositoryTask | null;
+  notify?: (message: string, error?: boolean) => void;
 }
 
 const COMPACT_TEXTAREA_HEIGHT = 36;
 const EXPANDED_TEXTAREA_HEIGHT = 78;
 const MAX_TEXTAREA_HEIGHT = 148;
 
-export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onResolveConflict, onCommit, canPush, pushTitle, onPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation }: ChangesProps) {
+export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onResolveConflict, onCommit, canPush, pushTitle, onPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation, notify }: ChangesProps) {
   const [collapsedGroups, setCollapsedGroups] = useState({ pending: false, staged: false });
   const [selection, setSelection] = useState<{ staged: boolean; paths: string[] }>({ staged: false, paths: [] });
+  const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
+  const [menuWorking, setMenuWorking] = useState(false);
   const [justCommitted, setJustCommitted] = useState(false);
   const anchor = useRef<{ staged: boolean; path: string } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -55,11 +60,15 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
   useEffect(() => {
     setSelection({ staged: false, paths: [] });
     anchor.current = null;
+    setMenu(null);
   }, [filter]);
   useEffect(() => {
     const available = new Set((selection.staged ? staged : pending).map(file => file.path));
     if (selection.paths.some(path => !available.has(path))) setSelection(current => ({ ...current, paths: current.paths.filter(path => available.has(path)) }));
   }, [snapshot.files, selection]);
+  useEffect(() => {
+    if (menu && !snapshot.files.some(file => file.path === menu.path)) setMenu(null);
+  }, [snapshot.files, menu]);
   useLayoutEffect(() => {
     const element = textarea.current;
     if (!element) return;
@@ -91,6 +100,34 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     setSelection({ staged: isStaged, paths });
     onSelect(file.path, isStaged);
   }
+  function openMenu(filePath: string, x: number, y: number) {
+    if (!menuWorking) setMenu({ path: filePath, x, y });
+  }
+  async function executeMenuAction(filePath: string, action: 'reveal' | 'absolute' | 'relative') {
+    if (menuWorking) return;
+    setMenu(null);
+    setMenuWorking(true);
+    try {
+      if (action === 'reveal') {
+        if (!snapshot.path) throw new Error('尚未打开有效仓库');
+        await project.revealEntry(snapshot.path, filePath);
+      } else {
+        if (!navigator.clipboard?.writeText) throw new Error('无法访问剪贴板');
+        const text = action === 'relative'
+          ? filePath
+          : await (async () => {
+            if (!snapshot.path) throw new Error('尚未打开有效仓库');
+            return project.entryPath(snapshot.path, filePath);
+          })();
+        await navigator.clipboard.writeText(text);
+        notify?.(action === 'relative' ? '已复制文件路径' : '已复制文件绝对路径');
+      }
+    } catch (error) {
+      notify?.(`操作失败：${error instanceof Error ? error.message : String(error)}`, true);
+    } finally {
+      setMenuWorking(false);
+    }
+  }
   function row(file: GitFile, isStaged: boolean) {
     const name = file.path.split('/').pop();
     const directory = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
@@ -98,8 +135,17 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     const status = file.conflicted ? '!' : file.untracked ? 'U' : change === 'A' || change === 'D' ? change : 'M';
     const isSelected = selection.staged === isStaged && chosenPaths.has(file.path);
     const isPreview = !anchor.current && selected === file.path && (selectedStaged === undefined || selectedStaged === isStaged);
-    return <div className={`file-row${isSelected || isPreview ? ' selected' : ''}`} key={`${file.path}-${isStaged}`}>
-      <button className="file-select" aria-label={`选择${isStaged ? '已暂存' : '未暂存'}文件 ${file.path}`} aria-pressed={isSelected} onClick={event => selectFile(file, isStaged, event)} title={`${file.path}\nCtrl 多选 · Shift 连选`}>
+    return <div className={`file-row${isSelected || isPreview ? ' selected' : ''}`} key={`${file.path}-${isStaged}`}
+      onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(file.path, event.clientX, event.clientY); }}>
+      <button className="file-select" aria-label={`选择${isStaged ? '已暂存' : '未暂存'}文件 ${file.path}`} aria-pressed={isSelected} onClick={event => selectFile(file, isStaged, event)}
+        onKeyDown={event => {
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault(); event.stopPropagation();
+            const bounds = event.currentTarget.getBoundingClientRect();
+            openMenu(file.path, bounds.left, bounds.bottom);
+          }
+        }}
+        title={`${file.path}\nCtrl 多选 · Shift 连选 · 右键更多操作`}>
         <IconFileCode size={17} className="file-icon" />
         <span className="file-label"><strong>{status === 'D' ? <del>{name}</del> : name}</strong><small>{directory || '仓库根目录'}</small></span>
         <span className={`file-status ${status === 'U' ? 'new' : status === '!' ? 'conflict' : ''}`}>{status}</span>
@@ -140,5 +186,11 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
         </div>
       </div>
     </div>
+    {menu && <ContextMenu x={menu.x} y={menu.y} label="变更文件操作" onClose={() => setMenu(null)}>
+      <div className="context-menu-heading">{menu.path}</div>
+      <button type="button" role="menuitem" onClick={() => { void executeMenuAction(menu.path, 'reveal'); }}><IconFolderOpen size={16} />打开文件所在位置</button>
+      <button type="button" role="menuitem" onClick={() => { void executeMenuAction(menu.path, 'absolute'); }}><IconLink size={16} />复制文件绝对路径</button>
+      <button type="button" role="menuitem" onClick={() => { void executeMenuAction(menu.path, 'relative'); }}><IconLink size={16} />复制文件路径</button>
+    </ContextMenu>}
   </div>;
 }

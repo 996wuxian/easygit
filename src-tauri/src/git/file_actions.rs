@@ -1,8 +1,11 @@
-use super::{files::safe_path, snapshot, with_repository, RepositorySnapshot};
+use super::{
+    files::{reparse, safe_path, validate_entry_name},
+    snapshot, validate_files, with_repository, RepositorySnapshot,
+};
 use serde::Serialize;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -13,12 +16,88 @@ pub struct DeletedProjectEntry {
     pub refresh_error: Option<String>,
 }
 
+struct ResolvedEntry {
+    path: PathBuf,
+    exists: bool,
+    parent_exists: bool,
+}
+
 fn entry_path(root: &Path, file: &str) -> Result<PathBuf, String> {
     let target = safe_path(root, file, false)?;
     if !target.is_file() && !target.is_dir() {
         return Err("请选择普通文件或目录。".into());
     }
     Ok(target)
+}
+
+fn resolve_entry_path(root: &Path, file: &str) -> Result<ResolvedEntry, String> {
+    validate_files(&[file.to_owned()])?;
+    let components: Vec<_> = Path::new(file).components().collect();
+    if components.is_empty() {
+        return Err("文件路径无效。".into());
+    }
+    let mut path = root.to_owned();
+    let mut exists = true;
+    let mut parent_exists = true;
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(name) = component else {
+            return Err("文件路径无效。".into());
+        };
+        let text = name.to_str().ok_or("暂不支持非 UTF-8 文件名。")?;
+        validate_entry_name(text)?;
+        let is_last = index + 1 == components.len();
+        path.push(name);
+        if !exists {
+            parent_exists = false;
+            continue;
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) => {
+                if reparse(&metadata)
+                    || !path
+                        .canonicalize()
+                        .map_err(|error| error.to_string())?
+                        .starts_with(root)
+                {
+                    return Err("符号链接、目录联接和仓库外文件请使用外部工具处理。".into());
+                }
+                if metadata.is_dir() && path.join(".git").exists() {
+                    return Err("子模块或嵌套仓库请作为独立项目打开。".into());
+                }
+                if is_last {
+                    if !metadata.is_file() && !metadata.is_dir() {
+                        return Err("请选择普通文件或目录。".into());
+                    }
+                } else if !metadata.is_dir() {
+                    return Err("文件路径无效。".into());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                exists = false;
+                if !is_last {
+                    parent_exists = false;
+                }
+            }
+            Err(error) => return Err(format!("无法访问文件：{error}")),
+        }
+    }
+    Ok(ResolvedEntry {
+        path,
+        exists,
+        parent_exists,
+    })
+}
+
+fn reveal_target(root: &Path, file: &str) -> Result<(PathBuf, bool), String> {
+    let resolved = resolve_entry_path(root, file)?;
+    if resolved.exists {
+        Ok((resolved.path, true))
+    } else if resolved.parent_exists {
+        let parent = resolved.path.parent().ok_or("文件目录无效。")?;
+        Ok((parent.to_owned(), false))
+    } else {
+        Err("文件及其所在目录已不存在。".into())
+    }
 }
 
 fn display_path(path: &Path) -> String {
@@ -31,18 +110,22 @@ fn display_path(path: &Path) -> String {
 }
 
 pub fn project_entry_path(path: &str, file: &str) -> Result<String, String> {
-    with_repository(path, |root| Ok(display_path(&entry_path(root, file)?)))
+    with_repository(path, |root| {
+        Ok(display_path(&resolve_entry_path(root, file)?.path))
+    })
 }
 
 pub fn reveal_project_entry(path: &str, file: &str) -> Result<(), String> {
     with_repository(path, |root| {
-        let target = entry_path(root, file)?;
+        let (target, select) = reveal_target(root, file)?;
         #[cfg(windows)]
         let mut command = {
             use std::os::windows::process::CommandExt;
             let mut command = Command::new("explorer.exe");
+            if select {
+                command.arg("/select,");
+            }
             command
-                .arg("/select,")
                 .arg(display_path(&target))
                 .creation_flags(0x08000000);
             command
@@ -50,13 +133,21 @@ pub fn reveal_project_entry(path: &str, file: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         let mut command = {
             let mut command = Command::new("open");
-            command.arg("-R").arg(&target);
+            if select {
+                command.arg("-R");
+            }
+            command.arg(&target);
             command
         };
         #[cfg(all(unix, not(target_os = "macos")))]
         let mut command = {
             let mut command = Command::new("xdg-open");
-            command.arg(target.parent().ok_or("文件目录无效。")?);
+            let directory = if select {
+                target.parent().ok_or("文件目录无效。")?
+            } else {
+                &target
+            };
+            command.arg(directory);
             command
         };
         command
@@ -278,5 +369,50 @@ mod tests {
             display_path(Path::new("\\\\?\\UNC\\server\\share\\图.png")),
             "\\\\server\\share\\图.png"
         );
+    }
+
+    #[test]
+    fn entry_path_and_reveal_handle_existing_and_deleted_files_safely() {
+        let repository = super::super::tests::repo();
+        let root = repository.path().canonicalize().unwrap();
+        let repo_path = root.to_str().unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/existing.ts"), "ok").unwrap();
+
+        let existing = project_entry_path(repo_path, "src/existing.ts").unwrap();
+        assert_eq!(existing, display_path(&root.join("src").join("existing.ts")));
+        assert_eq!(
+            reveal_target(&root, "src/existing.ts").unwrap(),
+            (root.join("src").join("existing.ts"), true)
+        );
+
+        let deleted = project_entry_path(repo_path, "src/deleted.ts").unwrap();
+        assert_eq!(deleted, display_path(&root.join("src").join("deleted.ts")));
+        assert_eq!(
+            reveal_target(&root, "src/deleted.ts").unwrap(),
+            (root.join("src"), false)
+        );
+        assert_eq!(
+            reveal_target(&root, "root-deleted.ts").unwrap(),
+            (root.clone(), false)
+        );
+
+        let missing_dir_file = project_entry_path(repo_path, "removed/deleted.ts").unwrap();
+        assert_eq!(
+            missing_dir_file,
+            display_path(&root.join("removed").join("deleted.ts"))
+        );
+        assert!(reveal_target(&root, "removed/deleted.ts").is_err());
+
+        for invalid in ["", ".", "../outside", ".git/config", "src/existing.ts/child", "file:stream"]
+        {
+            assert!(project_entry_path(repo_path, invalid).is_err(), "{invalid}");
+            assert!(reveal_target(&root, invalid).is_err(), "{invalid}");
+        }
+
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("nested/.git"), "gitdir: somewhere").unwrap();
+        assert!(project_entry_path(repo_path, "nested/deleted.ts").is_err());
+        assert!(reveal_target(&root, "nested/deleted.ts").is_err());
     }
 }

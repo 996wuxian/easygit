@@ -5,17 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangesPanel } from './ChangesPanel';
 import { ChangesSearch } from './ChangesSearch';
 import { emptyRepository, type GitFile } from '../services/git';
+import { project } from '../services/project';
 import type { RepositoryTask } from '../services/useRepository';
 
 const file = (path: string, changes: Partial<GitFile> = {}): GitFile => ({ path, oldPath: null, indexStatus: ' ', worktreeStatus: 'M', staged: false, unstaged: true, untracked: false, conflicted: false, ...changes });
 const files = [file('a.ts'), file('b.ts'), file('c.ts'), file('both.ts', { staged: true })];
-const stage = vi.fn(); const unstage = vi.fn(); const discard = vi.fn(); const commit = vi.fn(async () => true);
+const stage = vi.fn(); const unstage = vi.fn(); const discard = vi.fn(); const commit = vi.fn(async () => true); const notify = vi.fn();
 let host: HTMLDivElement; let root: Root;
-function Harness({ entries = files, task = null, canPush = false }: { entries?: GitFile[]; task?: RepositoryTask | null; canPush?: boolean }) {
+function Harness({ entries = files, task = null, canPush = false, path = 'X:/QA/project' }: { entries?: GitFile[]; task?: RepositoryTask | null; canPush?: boolean; path?: string }) {
   const [message, setMessage] = useState('');
   const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState<{ path: string; staged: boolean } | null>(null);
-  return <><ChangesSearch query={filter} onQueryChange={setFilter} /><ChangesPanel snapshot={{ ...emptyRepository(), files: entries }} filter={filter} selected={preview?.path ?? null} selectedStaged={preview?.staged} message={message} onMessageChange={setMessage} onSelect={(path, staged) => setPreview({ path, staged })} onStage={stage} onUnstage={unstage} onDiscard={discard} onResolveConflict={() => {}} onCommit={commit} canPush={canPush} pushTitle="推送" onPush={() => {}} onGenerateCommitMessage={() => {}} generatingCommitMessage={false} busy={Boolean(task)} activeOperation={task} /></>;
+  return <><ChangesSearch query={filter} onQueryChange={setFilter} /><ChangesPanel snapshot={{ ...emptyRepository(), path, files: entries }} filter={filter} selected={preview?.path ?? null} selectedStaged={preview?.staged} message={message} onMessageChange={setMessage} onSelect={(path, staged) => setPreview({ path, staged })} onStage={stage} onUnstage={unstage} onDiscard={discard} onResolveConflict={() => {}} onCommit={commit} canPush={canPush} pushTitle="推送" onPush={() => {}} onGenerateCommitMessage={() => {}} generatingCommitMessage={false} busy={Boolean(task)} activeOperation={task} notify={notify} /></>;
 }
 function button(label: string) { return Array.from(host.querySelectorAll('button')).find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label)!; }
 async function choose(path: string, options: MouseEventInit = {}, staged = false) {
@@ -153,5 +154,62 @@ describe('提交表单反馈', () => {
     expect(node.style.height).toBe('148px');
     measured = 20; await input('textarea', '');
     expect(node.style.height).toBe('36px');
+  });
+});
+
+describe('文件右键菜单', () => {
+  function menuItem(label: string) {
+    return Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(node => node.textContent?.trim() === label)!;
+  }
+  async function openContextMenu(path: string, staged = false) {
+    const node = host.querySelector<HTMLButtonElement>(`[aria-label="选择${staged ? '已暂存' : '未暂存'}文件 ${path}"]`)!;
+    await act(async () => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 80 })));
+  }
+
+  it('未暂存与已暂存文件支持打开所在位置、复制文件绝对路径和复制文件路径', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const reveal = vi.spyOn(project, 'revealEntry').mockResolvedValue();
+    const entryPath = vi.spyOn(project, 'entryPath').mockImplementation(async (_repo, target) => `X:\\QA\\project\\${target.replaceAll('/', '\\')}`);
+
+    await act(async () => root.render(<Harness entries={[
+      file('src/pending.ts'),
+      file('src/staged.ts', { indexStatus: 'M', worktreeStatus: ' ', staged: true, unstaged: false }),
+    ]} />));
+
+    await openContextMenu('src/pending.ts', false);
+    expect(document.body.querySelector('[role="menu"] .context-menu-heading')?.textContent).toBe('src/pending.ts');
+    await act(async () => menuItem('打开文件所在位置').click());
+    expect(reveal).toHaveBeenCalledWith('X:/QA/project', 'src/pending.ts');
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+
+    await openContextMenu('src/pending.ts', false);
+    await act(async () => menuItem('复制文件绝对路径').click());
+    expect(entryPath).toHaveBeenCalledWith('X:/QA/project', 'src/pending.ts');
+    expect(writeText).toHaveBeenLastCalledWith('X:\\QA\\project\\src\\pending.ts');
+    expect(notify).toHaveBeenLastCalledWith('已复制文件绝对路径');
+
+    await openContextMenu('src/staged.ts', true);
+    await act(async () => menuItem('复制文件路径').click());
+    expect(writeText).toHaveBeenLastCalledWith('src/staged.ts');
+    expect(notify).toHaveBeenLastCalledWith('已复制文件路径');
+
+    const stagedButton = button('选择已暂存文件 src/staged.ts');
+    await act(async () => stagedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
+    await act(async () => menuItem('打开文件所在位置').click());
+    expect(reveal).toHaveBeenLastCalledWith('X:/QA/project', 'src/staged.ts');
+  });
+
+  it('操作失败时通过提示反馈，文件从列表消失后自动关闭菜单', async () => {
+    vi.spyOn(project, 'revealEntry').mockRejectedValue(new Error('文件及其所在目录已不存在。'));
+    await openContextMenu('a.ts', false);
+    await act(async () => menuItem('打开文件所在位置').click());
+    expect(notify).toHaveBeenLastCalledWith('操作失败：文件及其所在目录已不存在。', true);
+
+    await openContextMenu('a.ts', false);
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => root.render(<Harness entries={[file('b.ts')]} />));
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
 });
