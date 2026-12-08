@@ -1,44 +1,44 @@
-use reqwest::blocking::Client;
 use semver::Version;
-use sha2::{Digest, Sha256};
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
+use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
 
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/996wuxian/easygit/releases/latest";
+const RELEASES_URL: &str = "https://github.com/996wuxian/easygit/releases";
 const RELEASE_PAGE_PREFIX: &str = "https://github.com/996wuxian/easygit/releases/tag/";
-const ASSET_URL_PREFIX: &str = "https://github.com/996wuxian/easygit/releases/download/";
 const DOWNLOAD_PROGRESS_EVENT: &str = "easygit-update-download-progress";
 
 #[derive(Default)]
 pub struct UpdateState {
-    checked: Mutex<Option<CheckedRelease>>,
-    downloading: Mutex<()>,
+    pending: Mutex<Option<PendingUpdate>>,
+    busy: AtomicBool,
 }
 
-#[derive(Clone, serde::Deserialize)]
-struct ReleaseAsset {
-    name: String,
-    size: u64,
-    browser_download_url: String,
-    digest: Option<String>,
+struct PendingUpdate {
+    update: Update,
+    info: UpdateInfo,
+    downloaded_bytes: Option<Vec<u8>>,
 }
 
-#[derive(serde::Deserialize)]
-struct Release {
-    tag_name: String,
-    html_url: String,
-    published_at: Option<String>,
-    draft: bool,
-    prerelease: bool,
-    assets: Vec<ReleaseAsset>,
+struct BusyGuard<'a>(&'a AtomicBool);
+
+impl<'a> BusyGuard<'a> {
+    fn acquire(flag: &'a AtomicBool) -> Result<Self, String> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self(flag))
+            .map_err(|_| "更新包正在下载或安装，请稍候。".into())
+    }
 }
 
-#[derive(Clone, serde::Serialize)]
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     current_version: String,
@@ -46,14 +46,8 @@ pub struct UpdateInfo {
     has_update: bool,
     release_url: String,
     published_at: Option<String>,
-    asset_name: Option<String>,
-    asset_size: Option<u64>,
-}
-
-#[derive(Clone)]
-struct CheckedRelease {
-    info: UpdateInfo,
-    asset: Option<ReleaseAsset>,
+    notes: Option<String>,
+    can_install: bool,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -63,313 +57,233 @@ struct DownloadProgress {
     total_bytes: u64,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DownloadedUpdate {
-    file_name: String,
-    file_path: String,
-}
-
-fn http_client(timeout: Duration) -> Result<Client, String> {
-    Client::builder()
-        .user_agent(concat!("easygit/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(timeout)
-        .https_only(true)
-        .build()
-        .map_err(|_| "无法创建更新连接，请前往 GitHub 下载。".into())
-}
-
-fn fetch_latest_release() -> Result<Release, String> {
-    let response = http_client(Duration::from_secs(25))?
-        .get(LATEST_RELEASE_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .map_err(|_| "无法连接 GitHub，请检查网络或前往发布页下载。".to_string())?;
-    match response.status().as_u16() {
-        403 | 429 => return Err("GitHub 暂时限制了更新检查，请稍后重试或前往发布页。".into()),
-        404 => return Err("尚未找到可用的正式版本，请前往 GitHub 发布页查看。".into()),
-        _ => {}
-    }
-    response
-        .error_for_status()
-        .map_err(|_| "GitHub 暂时无法提供版本信息，请稍后重试。".to_string())?
-        .json()
-        .map_err(|_| "无法读取最新版本信息，请前往 GitHub 发布页查看。".into())
-}
-
-fn installer_rank(name: &str, os: &str, arch: &str) -> Option<u8> {
-    let name = name.to_ascii_lowercase();
-    let architectures: &[(&str, &[&str])] = &[
-        ("x86_64", &["x64", "x86_64", "amd64"]),
-        ("aarch64", &["arm64", "aarch64"]),
-        ("x86", &["x86", "i686", "i386"]),
-    ];
-    // Resolve x86_64 before x86 to avoid choosing a 64-bit installer on 32-bit Windows.
-    let asset_arch = architectures
-        .iter()
-        .find(|(_, aliases)| {
-            aliases.iter().any(|alias| {
-                name.contains(&format!("_{alias}-"))
-                    || name.contains(&format!("_{alias}_"))
-                    || name.contains(&format!("_{alias}."))
-                    || name.contains(&format!("-{alias}."))
-                    || name.contains(&format!("-{alias}-"))
-            })
-        })
-        .map(|(arch, _)| *arch);
-    if asset_arch != Some(arch) {
-        return None;
-    }
-    match os {
-        "windows" if name.ends_with("-setup.exe") => Some(0),
-        "windows" if name.ends_with(".msi") => Some(1),
-        "macos" if name.ends_with(".dmg") => Some(0),
-        "linux" if name.ends_with(".appimage") => Some(0),
-        "linux" if name.ends_with(".deb") => Some(1),
-        _ => None,
+fn release_url_for_version(version: &str) -> String {
+    let trimmed = version.trim().trim_start_matches('v');
+    let Ok(parsed) = Version::parse(trimmed) else {
+        return RELEASES_URL.into();
+    };
+    let candidate = format!("{RELEASE_PAGE_PREFIX}v{parsed}");
+    if validate_external_url(&candidate).is_ok() {
+        candidate
+    } else {
+        RELEASES_URL.into()
     }
 }
 
-fn safe_asset(asset: &ReleaseAsset) -> bool {
-    !asset.name.is_empty()
-        && asset
-            .name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        && asset.size > 0
-        && asset.browser_download_url.starts_with(ASSET_URL_PREFIX)
+fn format_updater_error(error: UpdaterError) -> String {
+    match error {
+        UpdaterError::ReleaseNotFound => {
+            "暂未找到支持自动更新的正式版本，请前往 GitHub 发布页查看。".into()
+        }
+        UpdaterError::TargetNotFound(_) | UpdaterError::TargetsNotFound(_) => {
+            "此版本暂无适合当前系统的自动更新包，请前往 GitHub 下载。".into()
+        }
+        UpdaterError::Minisign(_)
+        | UpdaterError::Base64(_)
+        | UpdaterError::SignatureUtf8(_)
+        | UpdaterError::SignedVersionMismatch { .. }
+        | UpdaterError::MissingSignedVersion => {
+            "更新包签名校验失败，已阻止安装，请重试或前往 GitHub 下载。".into()
+        }
+        UpdaterError::Reqwest(ref request_error) => {
+            match request_error.status().map(|s| s.as_u16()) {
+                Some(403 | 429) => "GitHub 暂时限制了更新检查，请稍后重试或前往发布页。".into(),
+                Some(404) => "暂未找到支持自动更新的正式版本，请前往 GitHub 发布页查看。".into(),
+                Some(_) => "GitHub 暂时无法提供版本信息，请稍后重试。".into(),
+                None => "无法连接 GitHub，请检查网络或前往发布页下载。".into(),
+            }
+        }
+        UpdaterError::Network(_) => "更新包下载失败，请重试或前往 GitHub 下载。".into(),
+        UpdaterError::AuthenticationFailed => "安装需要系统授权，已取消更新。".into(),
+        UpdaterError::PackageInstallFailed | UpdaterError::DebInstallFailed => {
+            "自动安装未能完成，请重试或前往 GitHub 下载安装包。".into()
+        }
+        _ => "更新未能完成，请重试或前往 GitHub 发布页查看。".into(),
+    }
 }
 
-fn inspect_release(
-    release: Release,
-    current: &Version,
-    os: &str,
-    arch: &str,
-) -> Result<CheckedRelease, String> {
-    let latest = Version::parse(release.tag_name.trim().trim_start_matches('v'))
-        .map_err(|_| "发布版本号格式无法识别，请前往 GitHub 发布页查看。".to_string())?;
-    if release.draft
-        || release.prerelease
-        || !latest.pre.is_empty()
-        || !release.html_url.starts_with(RELEASE_PAGE_PREFIX)
-    {
-        return Err("未找到可用的正式版本，请前往 GitHub 发布页查看。".into());
+fn update_info_from_release(current_version: String, update: &Update) -> UpdateInfo {
+    let latest_version = update.version.trim().trim_start_matches('v').to_owned();
+    let release_url = release_url_for_version(&latest_version);
+    UpdateInfo {
+        current_version,
+        latest_version,
+        has_update: true,
+        release_url,
+        published_at: update.date.map(|date| date.to_string()),
+        notes: update
+            .body
+            .as_deref()
+            .map(str::trim)
+            .filter(|body| !body.is_empty())
+            .map(str::to_owned),
+        can_install: true,
     }
-    let asset = release
-        .assets
-        .into_iter()
-        .filter(safe_asset)
-        .filter_map(|asset| installer_rank(&asset.name, os, arch).map(|rank| (rank, asset)))
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(_, asset)| asset);
-    Ok(CheckedRelease {
-        info: UpdateInfo {
-            current_version: current.to_string(),
-            latest_version: latest.to_string(),
-            has_update: latest.cmp_precedence(current).is_gt(),
-            release_url: release.html_url,
-            published_at: release.published_at,
-            asset_name: asset.as_ref().map(|asset| asset.name.clone()),
-            asset_size: asset.as_ref().map(|asset| asset.size),
-        },
-        asset,
-    })
 }
 
 #[tauri::command]
 pub async fn check_for_updates(app: tauri::AppHandle) -> Result<UpdateInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let checked = inspect_release(
-            fetch_latest_release()?,
-            &app.package_info().version,
-            std::env::consts::OS,
-            std::env::consts::ARCH,
-        )?;
-        let info = checked.info.clone();
-        *app.state::<UpdateState>()
-            .checked
-            .lock()
-            .map_err(|error| error.to_string())? = Some(checked);
-        Ok(info)
-    })
-    .await
-    .map_err(|_| "更新检查未能完成，请重试。".to_string())?
-}
+    let updater = app.updater().map_err(format_updater_error)?;
+    let current_version = app.package_info().version.to_string();
+    let checked = updater.check().await.map_err(format_updater_error)?;
+    let state = app.state::<UpdateState>();
+    let mut pending = state.pending.lock().map_err(|error| error.to_string())?;
 
-fn download_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .download_dir()
-        .map(|directory| directory.join("easygit"))
-        .map_err(|_| "无法访问下载目录，请前往 GitHub 手动下载。".into())
-}
-
-fn copy_installer(
-    mut reader: impl Read,
-    mut writer: impl Write,
-    asset: &ReleaseAsset,
-    mut progress: impl FnMut(DownloadProgress),
-) -> Result<(), String> {
-    let mut buffer = [0u8; 64 * 1024];
-    let mut downloaded = 0;
-    let mut hash = Sha256::new();
-    let mut last_progress = Instant::now();
-    progress(DownloadProgress {
-        downloaded_bytes: 0,
-        total_bytes: asset.size,
-    });
-    loop {
-        let count = reader
-            .read(&mut buffer)
-            .map_err(|_| "下载中断，请重试或前往 GitHub 下载。".to_string())?;
-        if count == 0 {
-            break;
-        }
-        downloaded += count as u64;
-        if downloaded > asset.size {
-            return Err("下载文件大小与发布信息不一致，请重试。".into());
-        }
-        writer
-            .write_all(&buffer[..count])
-            .map_err(|_| "无法保存安装包，请检查下载目录和可用空间。".to_string())?;
-        hash.update(&buffer[..count]);
-        if last_progress.elapsed() >= Duration::from_millis(200) {
-            progress(DownloadProgress {
-                downloaded_bytes: downloaded,
-                total_bytes: asset.size,
-            });
-            last_progress = Instant::now();
-        }
-    }
-    if downloaded != asset.size {
-        return Err("安装包未下载完整，请重试或前往 GitHub 下载。".into());
-    }
-    if let Some(digest) = &asset.digest {
-        let actual = format!("sha256:{:x}", hash.finalize());
-        if !actual.eq_ignore_ascii_case(digest) {
-            return Err("安装包校验失败，请重试或前往 GitHub 下载。".into());
-        }
-    }
-    writer
-        .flush()
-        .map_err(|_| "无法保存安装包，请检查可用空间。".to_string())?;
-    progress(DownloadProgress {
-        downloaded_bytes: downloaded,
-        total_bytes: asset.size,
-    });
-    Ok(())
-}
-
-fn download_installer(
-    asset: &ReleaseAsset,
-    directory: &Path,
-    progress: impl FnMut(DownloadProgress),
-) -> Result<DownloadedUpdate, String> {
-    let response = http_client(Duration::from_secs(30 * 60))?
-        .get(&asset.browser_download_url)
-        .send()
-        .and_then(|response| response.error_for_status())
-        .map_err(|_| "无法下载 GitHub 安装包，请重试或前往发布页下载。".to_string())?;
-    fs::create_dir_all(directory)
-        .map_err(|_| "无法创建下载目录，请前往 GitHub 手动下载。".to_string())?;
-    // Each attempt owns its partial file; existing downloads are never overwritten.
-    let mut partial = None;
-    for index in 0..1000 {
-        let stem = Path::new(&asset.name)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy();
-        let extension = Path::new(&asset.name)
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy();
-        let name = if index == 0 {
-            asset.name.clone()
-        } else {
-            format!("{stem}-{index}.{extension}")
-        };
-        let final_path = directory.join(&name);
-        if final_path.exists() {
-            continue;
-        }
-        let partial_path = directory.join(format!("{name}.part"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&partial_path)
-        {
-            Ok(file) => {
-                partial = Some((name, final_path, partial_path, file));
-                break;
+    if let Some(update) = checked {
+        let info = update_info_from_release(current_version, &update);
+        let reused_bytes = pending.as_mut().and_then(|existing| {
+            let same_artifact = existing.update.version == update.version
+                && existing.update.download_url == update.download_url
+                && existing.update.signature == update.signature;
+            if same_artifact {
+                existing.downloaded_bytes.take()
+            } else {
+                None
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("无法保存安装包，请检查下载目录权限。".into()),
-        }
+        });
+        *pending = Some(PendingUpdate {
+            update,
+            info: info.clone(),
+            downloaded_bytes: reused_bytes,
+        });
+        Ok(info)
+    } else {
+        *pending = None;
+        Ok(UpdateInfo {
+            current_version: current_version.clone(),
+            latest_version: current_version,
+            has_update: false,
+            release_url: RELEASES_URL.into(),
+            published_at: None,
+            notes: None,
+            can_install: false,
+        })
     }
-    let (name, final_path, partial_path, file) =
-        partial.ok_or("无法创建下载文件，请清理下载目录后重试。")?;
-    let result = copy_installer(response, &file, asset, progress);
-    drop(file);
-    if let Err(error) = result {
-        let _ = fs::remove_file(&partial_path);
-        return Err(error);
-    }
-    // A hard link publishes the verified file without replacing an existing file.
-    if fs::hard_link(&partial_path, &final_path).is_err() {
-        let _ = fs::remove_file(&partial_path);
-        return Err("无法保存完整安装包，请重试或前往 GitHub 下载。".into());
-    }
-    let _ = fs::remove_file(&partial_path);
-    Ok(DownloadedUpdate {
-        file_name: name,
-        file_path: final_path.to_string_lossy().into_owned(),
-    })
 }
 
 #[tauri::command]
 pub async fn download_update(
     app: tauri::AppHandle,
     window: tauri::Window,
-) -> Result<DownloadedUpdate, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<UpdateState>();
-        let _download_guard = state
-            .downloading
-            .try_lock()
-            .map_err(|_| "安装包正在下载，请等待完成。".to_string())?;
-        let checked = state
-            .checked
-            .lock()
-            .map_err(|error| error.to_string())?
-            .clone()
-            .ok_or("请先检查版本更新。")?;
-        if !checked.info.has_update {
+) -> Result<UpdateInfo, String> {
+    let state = app.state::<UpdateState>();
+    let _guard = BusyGuard::acquire(&state.busy)?;
+
+    let (update, info, already_downloaded) = {
+        let guard = state.pending.lock().map_err(|error| error.to_string())?;
+        let pending = guard.as_ref().ok_or("请先检查版本更新。")?;
+        if !pending.info.has_update || !pending.info.can_install {
             return Err("当前版本无需更新。".into());
         }
-        let asset = checked
-            .asset
-            .ok_or("此版本没有适合当前系统的安装包，请前往 GitHub 下载。")?;
-        download_installer(&asset, &download_directory(&app)?, |progress| {
-            let _ = window.emit(DOWNLOAD_PROGRESS_EVENT, progress);
-        })
-    })
-    .await
-    .map_err(|_| "下载未能完成，请重试或前往 GitHub 下载。".to_string())?
+        (
+            pending.update.clone(),
+            pending.info.clone(),
+            pending.downloaded_bytes.is_some(),
+        )
+    };
+
+    if already_downloaded {
+        return Ok(info);
+    }
+
+    let downloaded = AtomicU64::new(0);
+    let total = AtomicU64::new(0);
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let progress_window = window.clone();
+    let finish_window = window;
+
+    let bytes = update
+        .download(
+            |chunk_len, content_length| {
+                let current =
+                    downloaded.fetch_add(chunk_len as u64, Ordering::Relaxed) + chunk_len as u64;
+                let known_total = if let Some(length) = content_length {
+                    total.store(length, Ordering::Relaxed);
+                    length
+                } else {
+                    total.load(Ordering::Relaxed)
+                };
+                if last_emit.elapsed() >= Duration::from_millis(200) {
+                    let _ = progress_window.emit(
+                        DOWNLOAD_PROGRESS_EVENT,
+                        DownloadProgress {
+                            downloaded_bytes: current,
+                            total_bytes: known_total,
+                        },
+                    );
+                    last_emit = Instant::now();
+                }
+            },
+            || {
+                let current = downloaded.load(Ordering::Relaxed);
+                let known_total = total.load(Ordering::Relaxed);
+                let final_total = if known_total > 0 {
+                    known_total
+                } else {
+                    current
+                };
+                let _ = finish_window.emit(
+                    DOWNLOAD_PROGRESS_EVENT,
+                    DownloadProgress {
+                        downloaded_bytes: current,
+                        total_bytes: final_total,
+                    },
+                );
+            },
+        )
+        .await
+        .map_err(format_updater_error)?;
+
+    let mut guard = state.pending.lock().map_err(|error| error.to_string())?;
+    if let Some(pending) = guard.as_mut() {
+        if pending.update.version == update.version
+            && pending.update.download_url == update.download_url
+            && pending.update.signature == update.signature
+        {
+            pending.downloaded_bytes = Some(bytes);
+            return Ok(pending.info.clone());
+        }
+    }
+    Err("版本信息已变更，请重新检查更新。".into())
 }
 
 #[tauri::command]
-pub fn open_update_download_directory(app: tauri::AppHandle) -> Result<(), String> {
-    let directory = download_directory(&app)?;
-    fs::create_dir_all(&directory).map_err(|_| "无法访问安装包下载目录。".to_string())?;
-    #[cfg(windows)]
-    let result = Command::new("explorer").arg(&directory).spawn();
-    #[cfg(target_os = "macos")]
-    let result = Command::new("open").arg(&directory).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let result = Command::new("xdg-open").arg(&directory).spawn();
-    result
-        .map(|_| ())
-        .map_err(|_| "无法打开下载目录，请在系统下载目录中的 easygit 文件夹查看安装包。".into())
+pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<UpdateState>();
+    let _guard = BusyGuard::acquire(&state.busy)?;
+
+    let (update, bytes) = {
+        let mut guard = state.pending.lock().map_err(|error| error.to_string())?;
+        let pending = guard.as_mut().ok_or("请先检查并下载更新。")?;
+        let bytes = pending.downloaded_bytes.take().ok_or("请先下载更新包。")?;
+        (pending.update.clone(), bytes)
+    };
+
+    let install_update = update.clone();
+    let install_result =
+        tauri::async_runtime::spawn_blocking(move || match install_update.install(&bytes) {
+            Ok(()) => Ok(()),
+            Err(error) => Err((bytes, format_updater_error(error))),
+        })
+        .await
+        .map_err(|_| "自动安装未能启动，请重试或前往 GitHub 下载安装包。".to_string())?;
+
+    if let Err((bytes, message)) = install_result {
+        let mut guard = state.pending.lock().map_err(|error| error.to_string())?;
+        if let Some(pending) = guard.as_mut() {
+            if pending.update.version == update.version
+                && pending.update.download_url == update.download_url
+            {
+                pending.downloaded_bytes = Some(bytes);
+            }
+        }
+        return Err(message);
+    }
+
+    #[cfg(not(windows))]
+    app.restart();
+
+    Ok(())
 }
 
 fn validate_external_url(url: &str) -> Result<(), String> {
@@ -424,119 +338,40 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn asset(name: &str) -> ReleaseAsset {
-        ReleaseAsset {
-            name: name.into(),
-            size: 3,
-            browser_download_url: format!("{ASSET_URL_PREFIX}v1.8.0/{name}"),
-            digest: Some(
-                "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
-            ),
+    #[test]
+    fn builds_safe_release_urls_and_falls_back_on_invalid_versions() {
+        assert_eq!(
+            release_url_for_version("0.2.8"),
+            "https://github.com/996wuxian/easygit/releases/tag/v0.2.8"
+        );
+        assert_eq!(
+            release_url_for_version("v0.2.8"),
+            "https://github.com/996wuxian/easygit/releases/tag/v0.2.8"
+        );
+        assert_eq!(release_url_for_version(""), RELEASES_URL);
+        assert_eq!(release_url_for_version("../../issues"), RELEASES_URL);
+    }
+
+    #[test]
+    fn maps_updater_errors_to_clear_messages() {
+        assert!(format_updater_error(UpdaterError::ReleaseNotFound).contains("自动更新"));
+        assert!(
+            format_updater_error(UpdaterError::TargetNotFound("windows-x86_64".into()))
+                .contains("适合当前系统")
+        );
+        assert!(format_updater_error(UpdaterError::MissingSignedVersion).contains("签名校验失败"));
+        assert!(format_updater_error(UpdaterError::Network("timeout".into())).contains("下载失败"));
+        assert!(format_updater_error(UpdaterError::PackageInstallFailed).contains("自动安装"));
+    }
+
+    #[test]
+    fn busy_guard_prevents_concurrent_operations_and_releases_on_drop() {
+        let flag = AtomicBool::new(false);
+        {
+            let _guard = BusyGuard::acquire(&flag).unwrap();
+            assert!(BusyGuard::acquire(&flag).is_err());
         }
-    }
-
-    fn release(version: &str) -> Release {
-        Release {
-            tag_name: format!("v{version}"),
-            html_url: format!("{RELEASE_PAGE_PREFIX}v{version}"),
-            published_at: None,
-            draft: false,
-            prerelease: false,
-            assets: vec![
-                asset("easygit_1.8.0_x64_en-US.msi"),
-                asset("easygit_1.8.0_x64-setup.exe"),
-            ],
-        }
-    }
-
-    #[test]
-    fn compares_numeric_versions_and_never_offers_a_downgrade() {
-        for (latest, current, expected) in [
-            ("1.10.0", "1.9.0", true),
-            ("1.7.4", "1.7.4", false),
-            ("1.7.4", "1.8.0", false),
-            ("1.8.0", "1.8.0-beta.1", true),
-            ("1.7.4+github", "1.7.4+local", false),
-        ] {
-            let result = inspect_release(
-                release(latest),
-                &Version::parse(current).unwrap(),
-                "windows",
-                "x86_64",
-            )
-            .unwrap();
-            assert_eq!(result.info.has_update, expected);
-        }
-    }
-
-    #[test]
-    fn skips_prereleases_and_invalid_tags() {
-        for version in ["1.8.0-beta.1", "invalid-version"] {
-            assert!(inspect_release(
-                release(version),
-                &Version::new(1, 7, 4),
-                "windows",
-                "x86_64"
-            )
-            .is_err());
-        }
-        let mut unpublished = release("1.8.0");
-        unpublished.draft = true;
-        assert!(inspect_release(unpublished, &Version::new(1, 7, 4), "windows", "x86_64").is_err());
-    }
-
-    #[test]
-    fn selects_the_windows_setup_installer_before_msi() {
-        let result = inspect_release(
-            release("1.8.0"),
-            &Version::new(1, 7, 4),
-            "windows",
-            "x86_64",
-        )
-        .unwrap();
-        assert_eq!(
-            result.info.asset_name.as_deref(),
-            Some("easygit_1.8.0_x64-setup.exe")
-        );
-    }
-
-    #[test]
-    fn never_selects_an_installer_for_the_wrong_architecture_or_source_archive() {
-        assert_eq!(
-            installer_rank("easygit_1.8.0_x86_64-setup.exe", "windows", "x86"),
-            None
-        );
-        assert_eq!(
-            installer_rank("easygit_1.8.0_x64-setup.exe", "windows", "aarch64"),
-            None
-        );
-        assert_eq!(installer_rank("source_x64.zip", "windows", "x86_64"), None);
-        assert_eq!(
-            installer_rank("easygit_1.8.0_arm64-setup.exe", "windows", "aarch64"),
-            Some(0)
-        );
-        let result = inspect_release(
-            release("1.8.0"),
-            &Version::new(1, 7, 4),
-            "windows",
-            "aarch64",
-        )
-        .unwrap();
-        assert!(result.info.has_update);
-        assert!(result.asset.is_none());
-        assert_eq!(
-            result.info.release_url,
-            format!("{RELEASE_PAGE_PREFIX}v1.8.0")
-        );
-    }
-
-    #[test]
-    fn rejects_unsafe_file_names_and_download_sources() {
-        assert!(!safe_asset(&asset("../other_x64-setup.exe")));
-        assert!(!safe_asset(&asset("other\\file_x64-setup.exe")));
-        let mut external = asset("easygit_x64-setup.exe");
-        external.browser_download_url = "https://example.com/file.exe".into();
-        assert!(!safe_asset(&external));
+        assert!(BusyGuard::acquire(&flag).is_ok());
     }
 
     #[test]
@@ -560,60 +395,5 @@ mod tests {
         ] {
             assert!(validate_external_url(url).is_err(), "{url}");
         }
-    }
-
-    #[test]
-    fn verifies_download_digest_and_reports_completion() {
-        let mut saved = Vec::new();
-        let mut events = Vec::new();
-        copy_installer(
-            &b"abc"[..],
-            &mut saved,
-            &asset("easygit_x64-setup.exe"),
-            |event| events.push(event),
-        )
-        .unwrap();
-        assert_eq!(saved, b"abc");
-        assert_eq!(events.first().unwrap().downloaded_bytes, 0);
-        assert_eq!(events.last().unwrap().downloaded_bytes, 3);
-        assert_eq!(events.last().unwrap().total_bytes, 3);
-    }
-
-    #[test]
-    fn rejects_truncated_oversized_and_corrupted_downloads() {
-        for content in [&b"ab"[..], &b"abcd"[..], &b"abd"[..]] {
-            assert!(
-                copy_installer(content, Vec::new(), &asset("easygit_x64-setup.exe"), |_| {})
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
-    #[ignore = "downloads the public GitHub installer; run explicitly for integration verification"]
-    fn downloads_and_verifies_the_real_github_installer() {
-        let checked = inspect_release(
-            fetch_latest_release().unwrap(),
-            &Version::new(0, 0, 0),
-            "windows",
-            "x86_64",
-        )
-        .unwrap();
-        let asset = checked.asset.unwrap();
-        let directory = tempfile::tempdir().unwrap();
-        let downloaded = download_installer(&asset, directory.path(), |_| {}).unwrap();
-        assert_eq!(
-            fs::metadata(&downloaded.file_path).unwrap().len(),
-            asset.size
-        );
-        assert_eq!(fs::read(&downloaded.file_path).unwrap()[..2], *b"MZ");
-        assert!(!directory
-            .path()
-            .join(format!("{}.part", downloaded.file_name))
-            .exists());
-        eprintln!(
-            "Verified GitHub release {}: {} ({} bytes)",
-            checked.info.latest_version, downloaded.file_name, asset.size
-        );
     }
 }

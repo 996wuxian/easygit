@@ -1,6 +1,6 @@
 [package]
 name = "easygit"
-version = "0.2.7"
+version = "0.2.8"
 description = "A customizable Git workspace"
 authors = ["996wuxian"]
 repository = "https://github.com/996wuxian/easygit"
@@ -26,6 +26,7 @@ regex = "1"
 tempfile = "3"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

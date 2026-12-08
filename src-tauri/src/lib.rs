@@ -550,9 +550,11 @@ async fn compare_commits(
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        tray::restore(app);
-    }));
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::restore(app);
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(updates::UpdateState::default())
@@ -564,7 +566,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             updates::check_for_updates,
             updates::download_update,
-            updates::open_update_download_directory,
+            updates::install_update,
             updates::open_external_url,
             tray::register_window_lifecycle,
             tray::show_main_window,

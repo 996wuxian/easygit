@@ -90,21 +90,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify updater signing secret
+        if: steps.existing.outputs.exists != 'true'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw 'Missing repository secret TAURI_SIGNING_PRIVATE_KEY required for signed updater artifacts.'
+          }
       - name: Build and upload installer to draft release
         id: tauri
         if: steps.existing.outputs.exists != 'true'
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: npm run tauri
           args: --target x86_64-pc-windows-msvc --bundles nsis
           tagName: ${{ steps.version.outputs.tag }}
           releaseName: easygit ${{ steps.version.outputs.tag }}
+          includeUpdaterJson: true
           releaseBody: |
-            Windows x64 中文安装包。
-            从下方 Assets 下载 easygit_*_x64-setup.exe 安装或升级。
-            升级前请从系统托盘退出 easygit。
+            Windows x64 中文安装包（支持应用内自动更新与重启）。
+            也可从下方 Assets 手动下载 easygit_*_x64-setup.exe 安装或升级。
           releaseDraft: true
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
       - name: Publish completed release
