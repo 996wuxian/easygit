@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { IconArrowDown, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCloud, IconColumns2, IconCopy, IconFileCode, IconFolder, IconFolderOpen, IconGitBranch, IconGitCompare, IconHistory, IconKey, IconLayoutGrid, IconGitPullRequest, IconLoader2, IconMoon, IconPalette, IconPlus, IconRefresh, IconSearch, IconSettings, IconSun, IconTextWrap, IconX } from '@tabler/icons-react';
+import { IconArrowDown, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCloud, IconColumns2, IconCopy, IconFileCode, IconFolder, IconFolderOpen, IconFolders, IconGitBranch, IconGitCompare, IconHistory, IconKey, IconLayoutGrid, IconGitPullRequest, IconLoader2, IconMoon, IconPalette, IconPinFilled, IconPlus, IconRefresh, IconSearch, IconSettings, IconSun, IconTextWrap, IconX } from '@tabler/icons-react';
 import { WorkspaceGrid, usePanelLayout, PANEL_IDS, PANEL_TITLES, type PanelId } from './layout';
 import { ChangesPanel, DiffPanel, BranchesPanel, CommitsPanel, CommitSyncCounts, StashPanel, ActivityPanel, ScriptsPanel, panelIcons } from './components/Panels';
 import { WindowControls } from './components/WindowControls';
@@ -27,6 +27,7 @@ import { RemoveWorkspaceDialog } from './components/RemoveWorkspaceDialog';
 import { DataStorageDialog } from './components/DataStorageDialog';
 import { AboutDialog } from './components/AboutDialog';
 import { ProjectNotesDialog } from './components/ProjectNotesDialog';
+import { WorkspaceGroupsDialog } from './components/WorkspaceGroupsDialog';
 import { RepositorySetupDialog } from './components/RepositorySetupDialog';
 import { RemotesDialog } from './components/RemotesDialog';
 import { ToastStack } from './components/notifications/ToastStack';
@@ -44,8 +45,14 @@ import { commitStatus } from './components/commits/model';
 import { useRepository, type RecentRepository } from './services/useRepository';
 import { AI_SETTINGS_KEY, STORAGE_ERROR_EVENT, appStorage, readAiApiKey, saveAiApiKey } from './services/storage';
 import { removeCommitDraft, setCommitDraft, useCommitDraft } from './services/commitDrafts';
+import {
+  assignWorkspaceGroup, createWorkspaceGroup, deleteWorkspaceGroup, isWorkspacePinned,
+  loadWorkspaceOrganization, matchesWorkspaceFilter, orderWorkspaces, removeWorkspaceFromOrganization,
+  reorderPinnedWorkspaces, saveWorkspaceOrganization, togglePinWorkspace, updateWorkspaceGroup,
+  workspaceGroupOf, type WorkspaceFilter, type WorkspaceGroupColor, type WorkspaceOrganization,
+} from './services/workspaceOrganization';
 
-type Modal = 'open' | 'clone' | 'init' | 'remotes' | 'layout' | 'commands' | 'settings' | 'ai-settings' | 'data-settings' | 'about' | 'branches' | 'create-branch' | 'project-notes' | null;
+type Modal = 'open' | 'clone' | 'init' | 'remotes' | 'layout' | 'commands' | 'settings' | 'ai-settings' | 'data-settings' | 'about' | 'branches' | 'create-branch' | 'project-notes' | 'workspace-groups' | null;
 const SIDEBAR_ORDER_KEY = 'easygit.sidebar-repository-order.v1';
 const DEFAULT_AI_SETTINGS: AiCommitSettings = { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: '' };
 function readSidebarOrder(): string[] { try { const value: unknown = JSON.parse(appStorage.getItem(SIDEBAR_ORDER_KEY) ?? '[]'); return Array.isArray(value) ? value.filter((path): path is string => typeof path === 'string') : []; } catch { return []; } }
@@ -133,22 +140,39 @@ export default function App({ onReady }: { onReady: () => void }) {
   const [projectFileTarget, setProjectFileTarget] = useState<ProjectFileTarget>();
   const [removal, setRemoval] = useState<{ workspace: RecentRepository; returnToOpen: boolean } | null>(null);
   const [sidebarOrder, setSidebarOrder] = useState(readSidebarOrder);
+  const [organization, setOrganization] = useState<WorkspaceOrganization>(loadWorkspaceOrganization);
+  const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>('all');
   const [discardConfirmation, setDiscardConfirmation] = useState<{ files: string[]; untrackedFiles: string[]; scope: 'file' | 'all' | 'selection'; overlay: boolean } | null>(null);
   const [conflictFile, setConflictFile] = useState<string | null>(null);
   const [blockDiscard, setBlockDiscard] = useState<{ file: string; block: DiffBlock } | null>(null);
   const closeModal = useCallback(() => { setModal(null); setQuery(''); }, []);
   const openRepositoryModal = useCallback(() => { setModal('open'); }, []);
+  const openWorkspaceGroupsModal = useCallback(() => { setModal('workspace-groups'); }, []);
   const handleDraftError = useCallback((error: unknown) => { notify(`提交草稿保存失败：${String(error)}`, true); }, [notify]);
   const requestBranchMerge = (source: string, target: string, sourceRemote: boolean, targetRemote: boolean) => { setModal(null); setMergeRequest({ source, target, sourceRemote, targetRemote }); };
+  const updateOrganization = useCallback((updater: (current: WorkspaceOrganization) => WorkspaceOrganization) => {
+    setOrganization(current => {
+      const next = updater(current);
+      if (next !== current) saveWorkspaceOrganization(next);
+      return next;
+    });
+  }, []);
   const workspaces = useMemo(() => {
     const available = hasRepository && !repo.recents.some(item => item.path === snapshot.path)
       ? [{ name: snapshot.name, path: snapshot.path }, ...repo.recents] : repo.recents;
-    const byPath = new Map(available.map(item => [item.path, item]));
-    return [...sidebarOrder.map(path => byPath.get(path)).filter((item): item is RecentRepository => Boolean(item)), ...available.filter(item => !sidebarOrder.includes(item.path))];
-  }, [hasRepository, repo.recents, snapshot.name, snapshot.path, sidebarOrder]);
+    return orderWorkspaces(available, sidebarOrder, organization);
+  }, [hasRepository, repo.recents, snapshot.name, snapshot.path, sidebarOrder, organization]);
 
   const moveWorkspace = useCallback((fromPath: string, toPath: string) => {
     if (fromPath === toPath) return;
+    const fromPinned = isWorkspacePinned(organization, fromPath);
+    const toPinned = isWorkspacePinned(organization, toPath);
+    if (fromPinned !== toPinned) return;
+    if (fromPinned) {
+      const paths = workspaces.map(item => item.path);
+      updateOrganization(current => reorderPinnedWorkspaces(current, paths, fromPath, toPath));
+      return;
+    }
     setSidebarOrder(current => {
       const availablePaths = workspaces.map(item => item.path);
       const order = [...current.filter(path => availablePaths.includes(path)), ...availablePaths.filter(path => !current.includes(path))];
@@ -160,7 +184,49 @@ export default function App({ onReady }: { onReady: () => void }) {
       try { appStorage.setItem(SIDEBAR_ORDER_KEY, JSON.stringify(order)); } catch { /* optional preference */ }
       return order;
     });
-  }, [workspaces]);
+  }, [workspaces, organization, updateOrganization]);
+
+  const handleTogglePin = useCallback((workspace: RecentRepository) => {
+    const wasPinned = isWorkspacePinned(organization, workspace.path);
+    updateOrganization(current => togglePinWorkspace(current, workspace.path));
+    notify(wasPinned ? `已取消置顶 ${workspace.name}` : `已置顶 ${workspace.name}`);
+  }, [organization, updateOrganization, notify]);
+
+  const handleAssignGroup = useCallback((workspace: RecentRepository, groupId: string | null) => {
+    updateOrganization(current => assignWorkspaceGroup(current, workspace.path, groupId));
+    if (groupId === null) {
+      notify(`已将 ${workspace.name} 移出分组`);
+      return;
+    }
+    const group = organization.groups.find(item => item.id === groupId);
+    if (group) notify(`已将 ${workspace.name} 移入「${group.name}」`);
+  }, [organization.groups, updateOrganization, notify]);
+
+  const handleCreateGroup = useCallback((name: string, color: WorkspaceGroupColor): string | null => {
+    const result = createWorkspaceGroup(organization, name, color);
+    if (!result.ok) return result.error;
+    saveWorkspaceOrganization(result.organization);
+    setOrganization(result.organization);
+    notify(`已新建分组「${result.group.name}」`);
+    return null;
+  }, [organization, notify]);
+
+  const handleUpdateGroup = useCallback((id: string, patch: { name?: string; color?: WorkspaceGroupColor }): string | null => {
+    const result = updateWorkspaceGroup(organization, id, patch);
+    if (!result.ok) return result.error;
+    saveWorkspaceOrganization(result.organization);
+    setOrganization(result.organization);
+    notify(`已更新分组「${result.group.name}」`);
+    return null;
+  }, [organization, notify]);
+
+  const handleDeleteGroup = useCallback((id: string) => {
+    const target = organization.groups.find(group => group.id === id);
+    if (!target) return;
+    updateOrganization(current => deleteWorkspaceGroup(current, id));
+    setWorkspaceFilter(current => current === `group:${id}` ? 'all' : current);
+    notify(`已删除分组「${target.name}」，原组内项目已变为未分组`);
+  }, [organization.groups, updateOrganization, notify]);
 
   useEffect(() => {
     if (!workspaces.length) return;
@@ -188,6 +254,7 @@ export default function App({ onReady }: { onReady: () => void }) {
   async function confirmRemoval() {
     if (removal?.workspace.path === snapshot.path && !await confirmPendingChanges()) return;
     if (!removal || !repo.removeWorkspace(removal.workspace)) return;
+    updateOrganization(current => removeWorkspaceFromOrganization(current, removal.workspace.path));
     removeCommitDraft(removal.workspace.path, handleDraftError);
     if (snapshot.path === removal.workspace.path) {
       setSelected(null);
@@ -316,6 +383,7 @@ export default function App({ onReady }: { onReady: () => void }) {
     { id: 'remotes', icon: IconGitPullRequest, title: '配置远程仓库', detail: '查看、添加或修改远程地址', shortcut: '', run: () => setModal('remotes') },
     { id: 'refresh', icon: IconRefresh, title: '刷新仓库状态', detail: '获取当前工作区的最新状态', shortcut: 'Ctrl R', run: () => { closeModal(); void repo.refresh(); } },
     { id: 'layout', icon: IconLayoutGrid, title: '自定义工作台', detail: '显示、隐藏和重新排列面板', shortcut: '', run: () => setModal('layout') },
+    { id: 'workspace-groups', icon: IconFolders, title: '管理项目分组', detail: '创建、编辑或删除个人与公司项目分组', shortcut: '', run: () => setModal('workspace-groups') },
     { id: 'theme', icon: theme === 'light' ? IconMoon : IconSun, title: theme === 'light' ? '切换深色主题' : '切换浅色主题', detail: '界面外观', shortcut: '', run: () => { setTheme(t => t === 'light' ? 'dark' : 'light'); closeModal(); } },
     { id: 'branches', icon: IconGitBranch, title: '切换分支', detail: snapshot.branch, shortcut: '', run: () => setModal('branches') },
     { id: 'files', icon: IconFolder, title: '浏览项目文件', detail: '查看目录和编辑工作区文件', shortcut: '', run: () => { closeModal(); focusPanel('files'); } },
@@ -323,10 +391,11 @@ export default function App({ onReady }: { onReady: () => void }) {
 
   const openRepositoryPath = useCallback(async (value: string) => {
     if (await repo.open(value)) {
+      setWorkspaceFilter(current => current === 'all' || matchesWorkspaceFilter(organization, value.trim(), current) ? current : 'all');
       setPath(''); closeModal(); setActiveNav('changes');
       setSelectedCommit(null); setCommitDetailStatus(null); setComparingBranches(false); setMergeRequest(null);
     }
-  }, [repo.open, closeModal]);
+  }, [repo.open, closeModal, organization]);
   async function openProjectDirectory() {
     if (!snapshot.path) return;
     try { await git.openDirectory(snapshot.path); }
@@ -395,6 +464,12 @@ export default function App({ onReady }: { onReady: () => void }) {
         workspaces={workspaces}
         selectedPath={snapshot.path}
         busy={busy}
+        organization={organization}
+        filter={workspaceFilter}
+        onFilterChange={setWorkspaceFilter}
+        onTogglePin={handleTogglePin}
+        onAssignGroup={handleAssignGroup}
+        onManageGroups={openWorkspaceGroupsModal}
         onOpen={openRepositoryPath}
         onRemove={requestRemoval}
         onAdd={openRepositoryModal}
@@ -429,7 +504,7 @@ export default function App({ onReady }: { onReady: () => void }) {
       </main>
     </div>
 
-    {modal === 'open' && <Dialog title="打开一个 Git 仓库" onClose={() => { if (!pickingDirectory && !busy) closeModal(); }} className="open-repo-dialog"><div className="open-repo-intro"><span className="dialog-feature-icon"><IconFolderOpen size={26} stroke={1.5} /></span><p>打开本地 Git 项目目录。<br /><strong>支持普通仓库和 worktree。</strong></p></div><form onSubmit={event => { event.preventDefault(); if (!pickingDirectory) void openRepositoryPath(path); }}><label className="field-label" htmlFor="repo-path">仓库目录</label><RepositoryDirectoryInput value={path} onChange={setPath} defaultPath={snapshot.path} busy={busy} onPendingChange={setPickingDirectory} notify={notify} /><p className="field-help">选择或填写包含 .git 的项目目录，也支持 Git worktree。</p>{!isDesktop() && <div className="preview-note">打开本地仓库需要运行 easygit 桌面版。</div>}<button className="primary-button dialog-submit" type="submit" disabled={!path.trim() || busy || pickingDirectory || !isDesktop()}>{busy ? <IconLoader2 size={16} className="spin" /> : <IconFolderOpen size={16} />}打开仓库</button></form><div className="repository-entry-actions"><button className="secondary-button" disabled={busy || pickingDirectory} onClick={() => setModal('clone')}><IconArrowDown size={16} />克隆仓库</button><button className="secondary-button" disabled={busy || pickingDirectory} onClick={() => setModal('init')}><IconGitBranch size={16} />初始化仓库</button></div>{workspaces.length > 0 && <><div className="dialog-section-label">最近打开</div><div className="recent-dialog-list">{workspaces.map(item => <div className="recent-dialog-row" key={item.path}><button disabled={busy} onClick={() => { void openRepositoryPath(item.path); }}><IconFolder size={19} /><span><strong>{item.name}</strong><small>{item.path}</small></span><IconChevronRight size={16} /></button><button className="icon-button" title="从 easygit 移除工作区" aria-label={`移除工作区 ${item.name}`} disabled={busy} onClick={() => requestRemoval(item, true)}><IconX size={14} /></button></div>)}</div></>}</Dialog>}
+    {modal === 'open' && <Dialog title="打开一个 Git 仓库" onClose={() => { if (!pickingDirectory && !busy) closeModal(); }} className="open-repo-dialog"><div className="open-repo-intro"><span className="dialog-feature-icon"><IconFolderOpen size={26} stroke={1.5} /></span><p>打开本地 Git 项目目录。<br /><strong>支持普通仓库和 worktree。</strong></p></div><form onSubmit={event => { event.preventDefault(); if (!pickingDirectory) void openRepositoryPath(path); }}><label className="field-label" htmlFor="repo-path">仓库目录</label><RepositoryDirectoryInput value={path} onChange={setPath} defaultPath={snapshot.path} busy={busy} onPendingChange={setPickingDirectory} notify={notify} /><p className="field-help">选择或填写包含 .git 的项目目录，也支持 Git worktree。</p>{!isDesktop() && <div className="preview-note">打开本地仓库需要运行 easygit 桌面版。</div>}<button className="primary-button dialog-submit" type="submit" disabled={!path.trim() || busy || pickingDirectory || !isDesktop()}>{busy ? <IconLoader2 size={16} className="spin" /> : <IconFolderOpen size={16} />}打开仓库</button></form><div className="repository-entry-actions"><button className="secondary-button" disabled={busy || pickingDirectory} onClick={() => setModal('clone')}><IconArrowDown size={16} />克隆仓库</button><button className="secondary-button" disabled={busy || pickingDirectory} onClick={() => setModal('init')}><IconGitBranch size={16} />初始化仓库</button></div>{workspaces.length > 0 && <><div className="dialog-section-label">最近打开</div><div className="recent-dialog-list">{workspaces.map(item => { const pinned = isWorkspacePinned(organization, item.path); const group = workspaceGroupOf(organization, item.path); return <div className="recent-dialog-row" key={item.path}><button disabled={busy} onClick={() => { void openRepositoryPath(item.path); }}><IconFolder size={19} /><span><strong className="recent-dialog-title"><span>{item.name}</span>{pinned && <IconPinFilled className="recent-dialog-pin" size={12} aria-label="已置顶" />}{group && <em className="recent-dialog-group"><i className="workspace-group-dot" data-color={group.color} aria-hidden="true" />{group.name}</em>}</strong><small>{item.path}</small></span><IconChevronRight size={16} /></button><button className="icon-button" title="从 easygit 移除工作区" aria-label={`移除工作区 ${item.name}`} disabled={busy} onClick={() => requestRemoval(item, true)}><IconX size={14} /></button></div>; })}</div></>}</Dialog>}
 
     {modal === 'create-branch' && <CreateBranchDialog base={snapshot.branch} busy={busy} onClose={closeModal} onCreate={repo.createBranch} />}
 
@@ -441,7 +516,7 @@ export default function App({ onReady }: { onReady: () => void }) {
 
     {(modal === 'clone' || modal === 'init') && <RepositorySetupDialog key={modal} mode={modal} defaultPath={snapshot.path} busy={busy} notify={notify} onClose={closeModal} onCreate={async (request, progress, onError) => {
       const success = await repo.setupRepository(request, progress, onError);
-      if (success) { setPath(''); setActiveNav('changes'); setSelectedCommit(null); setCommitDetailStatus(null); setComparingBranches(false); setMergeRequest(null); }
+      if (success) { setWorkspaceFilter('all'); setPath(''); setActiveNav('changes'); setSelectedCommit(null); setCommitDetailStatus(null); setComparingBranches(false); setMergeRequest(null); }
       return success;
     }} />}
     {modal === 'remotes' && hasRepository && <RemotesDialog key={snapshot.path} path={snapshot.path} busy={busy} syncing={syncing} onSave={repo.configureRemote} onClose={closeModal} />}
@@ -471,6 +546,7 @@ export default function App({ onReady }: { onReady: () => void }) {
 
     {modal === 'data-settings' && <DataStorageDialog onClose={closeModal} notify={notify} />}
     {modal === 'about' && <AboutDialog updates={updates} onClose={closeModal} />}
+    {modal === 'workspace-groups' && <WorkspaceGroupsDialog organization={organization} workspaces={workspaces} onCreate={handleCreateGroup} onUpdate={handleUpdateGroup} onDelete={handleDeleteGroup} onClose={closeModal} />}
     {modal === 'project-notes' && hasRepository && <ProjectNotesDialog key={snapshot.path} path={snapshot.path} name={snapshot.name} onClose={closeModal} />}
     {editor.visible && hasRepository && createPortal(<FileEditorDialog editor={editor} snapshot={snapshot} busy={busy} refreshKey={filesRefreshKey} onOpen={openFile} onResolveConflict={openFile} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />, document.body)}
 

@@ -7,3 +7,6 @@
 .context-menu-heading { color: var(--text-muted); font-family: var(--mono); }
 .context-menu-divider { height: 1px; margin: 6px 4px; background: var(--border); }
 .context-menu > button.danger-action, .context-menu > button.danger-action > svg { color: var(--danger); }
+.context-menu > button.context-menu-item-active { font-weight: 600; color: var(--primary); }
+.context-menu-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-menu-item-check { margin-left: auto; color: var(--primary) !important; }

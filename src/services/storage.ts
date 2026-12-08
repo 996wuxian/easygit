@@ -10,6 +10,7 @@ const LEGACY_KEYS = [
   'esaygit.recent.v1',
   'esaygit.workspace-layout.v1',
   'easygit.sidebar-repository-order.v1',
+  'easygit.workspace-organization.v1',
   COMMIT_DRAFTS_KEY,
 ];
 

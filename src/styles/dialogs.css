@@ -34,6 +34,11 @@
 .recent-dialog-list button span { flex: 1; min-width: 0; }
 .recent-dialog-list strong, .recent-dialog-list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-dialog-list strong { font-size: var(--text-base, 14px); font-weight: 500; color: var(--text); }
+.recent-dialog-title { display: flex !important; align-items: center; gap: 6px; min-width: 0; }
+.recent-dialog-title > span { flex: 0 1 auto !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-dialog-pin { flex-shrink: 0; color: var(--primary); }
+.recent-dialog-group { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.recent-dialog-group > .workspace-group-dot { width: 6px; height: 6px; }
 .recent-dialog-list small { margin-top: 3px; font-size: var(--text-xs, 12px); color: var(--text-muted); font-family: var(--mono); }
 
 .remove-workspace-target { display: flex; align-items: center; gap: 12px; padding: 15px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--bg-soft); }

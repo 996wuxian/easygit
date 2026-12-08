@@ -167,4 +167,76 @@ describe('顶部横向项目列表', () => {
     await act(async () => finish({ ...emptyRepository(), ...projects[0], branch: 'main' }));
     expect(button('打开仓库 Project 1').disabled).toBe(false);
   });
+
+  it('支持右键置顶与分组筛选，置顶项目排在最前并持久化', async () => {
+    await render(4);
+    const entry4 = repoBar().querySelector<HTMLElement>(`[data-repository-path="${projects[3].path}"]`)!;
+    await act(async () => entry4.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 40 })));
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.textContent).toContain('置顶项目');
+    await act(async () => button('置顶项目', menu).click());
+
+    const namesAfterPin = Array.from(repoBar().querySelectorAll('.repository-item-name')).map(node => node.textContent);
+    expect(namesAfterPin[0]).toBe('Project 4');
+    expect(repoBar().querySelector('.repository-pin-divider')).not.toBeNull();
+
+    // 右键将 Project 4 移入「公司」，Project 2 移入「个人」
+    const pinnedEntry4 = repoBar().querySelector<HTMLElement>(`[data-repository-path="${projects[3].path}"]`)!;
+    await act(async () => pinnedEntry4.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 40 })));
+    await act(async () => button('公司', document.querySelector('[role="menu"]')!).click());
+
+    const entry2 = repoBar().querySelector<HTMLElement>(`[data-repository-path="${projects[1].path}"]`)!;
+    await act(async () => entry2.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 40 })));
+    await act(async () => button('个人', document.querySelector('[role="menu"]')!).click());
+
+    // 切换顶部筛选到「公司」只展示 Project 4
+    await click('筛选项目分组');
+    const companyOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent?.startsWith('公司'))!;
+    await act(async () => companyOption.click());
+    expect(Array.from(repoBar().querySelectorAll('.repository-item-name')).map(node => node.textContent)).toEqual(['Project 4']);
+
+    // 切换顶部筛选到「已置顶」只展示 Project 4
+    await click('筛选项目分组');
+    const pinnedOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent?.startsWith('已置顶'))!;
+    await act(async () => pinnedOption.click());
+    expect(Array.from(repoBar().querySelectorAll('.repository-item-name')).map(node => node.textContent)).toEqual(['Project 4']);
+
+    // 打开仓库弹窗中同步显示分组标签与置顶标识
+    await click('打开本地仓库');
+    const openDialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(openDialog.textContent).toContain('公司');
+    expect(openDialog.textContent).toContain('个人');
+    expect(openDialog.querySelector('[aria-label="已置顶"]')).not.toBeNull();
+  });
+
+  it('支持通过管理分组弹窗新建、重命名和删除分组，删除后自动回到全部视图', async () => {
+    await render(3);
+    await click('筛选项目分组');
+    const manageOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent === '管理分组…')!;
+    await act(async () => manageOption.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.getAttribute('aria-label')).toBe('管理项目分组');
+    const input = dialog.querySelector<HTMLInputElement>('#new-workspace-group')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '开源');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('添加分组', dialog).click());
+    expect(dialog.textContent).toContain('开源');
+
+    await act(async () => button('完成', dialog).click());
+    await click('筛选项目分组');
+    const ossOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent?.startsWith('开源'))!;
+    await act(async () => ossOption.click());
+    expect(repoBar().textContent).toContain('「开源」暂无项目');
+
+    // 删除当前正在筛选的「开源」分组，应自动切回「全部」展示所有项目
+    await click('筛选项目分组');
+    const manageAgain = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent === '管理分组…')!;
+    await act(async () => manageAgain.click());
+    await act(async () => button('删除分组 开源', host.querySelector('[role="dialog"]')!).click());
+    await act(async () => button('完成', host.querySelector('[role="dialog"]')!).click());
+    expect(repoBar().querySelectorAll('.repository-item')).toHaveLength(3);
+  });
 });
