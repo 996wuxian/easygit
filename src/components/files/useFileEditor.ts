@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { RepositorySnapshot } from '../../services/git';
 import { project, type FilePosition, type ProjectText } from '../../services/project';
 import { registerPendingChangesGuard } from '../../services/pendingChanges';
+import { resolvePackageImport } from './packageReferences';
+import type { FileReference, PackageImport } from './referencePaths';
 
 export interface EditorDocument {
   repository: string; file: string; original: ProjectText; draft: string; key: number;
@@ -16,7 +18,7 @@ const initial: EditorState = { documents: [], activeFile: null, visible: false, 
 const activeDocument = (state: EditorState) => state.documents.find(doc => doc.file === state.activeFile) ?? null;
 export const isFileDirty = (doc: EditorDocument) => doc.original.content !== null && !doc.original.readOnly && doc.draft !== doc.original.content;
 
-export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
+export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save, editorDocument?: Document | null) {
   const [state, setState] = useState<EditorState>(initial);
   const current = useRef(state);
   const saveAction = useRef(onSave);
@@ -94,10 +96,11 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
     request?.resolve(choice !== 'cancel');
   }
 
-  async function load(files: string[], { force = false, position, onConflict }: {
+  async function load(files: string[], { force = false, position, onConflict, dependency }: {
     force?: boolean; position?: FilePosition; onConflict?: (file: string) => void;
+    dependency?: { source: string; reference: PackageImport };
   } = {}) {
-    if (current.current.saving || pending.current || leaving.current || !files.length) return;
+    if (current.current.saving || pending.current || leaving.current || (!files.length && !dependency)) return;
     const repository = snapshotRef.current.path;
     if (!repository) return;
     if (force && !await confirmFile(files[0])) return;
@@ -108,6 +111,12 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
     update({ visible: true, loading: true, loadError: '' });
     const isCurrent = () => token === sequence.current && repository === snapshotRef.current.path;
     try {
+      if (dependency) {
+        files = await resolvePackageImport(repository, dependency.source, dependency.reference, isCurrent);
+        if (!isCurrent()) return;
+        loadingFiles.current = { repository, files };
+      }
+      let lastError: unknown;
       for (const file of files) {
         const existing = current.current.documents.find(doc => doc.repository === repository && doc.file === file);
         if (!force && existing) {
@@ -120,6 +129,7 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
         catch (error) {
           if (!isCurrent()) return;
           if (!onConflict) throw error;
+          lastError = error;
           continue;
         }
         if (!isCurrent()) return;
@@ -132,7 +142,8 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
         update({ activeFile: file, documents: existing ? documents.map(item => item === existing ? doc : item) : [...documents, doc] });
         return;
       }
-      update({ loadError: `无法打开 Vue 组件文件：${files.join('、')}` });
+      const reference = dependency ? [dependency.reference.name, dependency.reference.subpath].filter(Boolean).join('/') : files[0];
+      update({ loadError: `无法打开引用文件 ${reference}${lastError ? `：${String(lastError)}` : ''}` });
     } catch (error) { if (isCurrent()) update({ loadError: String(error) }); }
     finally { if (isCurrent()) { loadingFiles.current = null; update({ loading: false }); } }
   }
@@ -152,9 +163,11 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
 
   useEffect(() => {
     let cancelled = false;
+    const activeDocumentHost = editorDocument ?? document;
+    const editorWindow = activeDocumentHost.defaultView ?? window;
     const check = () => {
       const doc = activeDocument(current.current);
-      if (!doc || current.current.loading || current.current.saving || !document.hasFocus() || document.hidden) return;
+      if (!doc || current.current.loading || current.current.saving || !activeDocumentHost.hasFocus() || activeDocumentHost.hidden) return;
       const token = sequence.current;
       void project.readFile(doc.repository, doc.file).then(original => {
         const active = activeDocument(current.current);
@@ -170,10 +183,10 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
       });
     };
     check();
-    window.addEventListener('focus', check);
+    editorWindow.addEventListener('focus', check);
     const interval = window.setInterval(check, 8000);
-    return () => { cancelled = true; window.removeEventListener('focus', check); window.clearInterval(interval); };
-  }, [snapshot]);
+    return () => { cancelled = true; editorWindow.removeEventListener('focus', check); window.clearInterval(interval); };
+  }, [snapshot, editorDocument]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (anyDirty()) { event.preventDefault(); event.returnValue = ''; } };
@@ -196,8 +209,10 @@ export function useFileEditor(snapshot: RepositorySnapshot, onSave: Save) {
     ...state, document: doc, dirty: Boolean(doc && isFileDirty(doc)), error: state.loadError || doc?.error || '',
     external: Boolean(doc?.external), save, decide,
     open: (file: string, position?: FilePosition) => load([file], { position }),
-    openRelated: (files: string[], sourceKey: number, onConflict: (file: string) => void) => {
-      if (current.current.visible && activeDocument(current.current)?.key === sourceKey) return load(files, { onConflict });
+    openRelated: (reference: FileReference, sourceKey: number, onConflict: (file: string) => void) => {
+      const source = activeDocument(current.current);
+      if (!current.current.visible || source?.key !== sourceKey) return;
+      return Array.isArray(reference) ? load(reference, { onConflict }) : load([], { onConflict, dependency: { source: source.file, reference } });
     },
     reload: () => { const active = activeDocument(current.current); if (active) void load([active.file], { force: true }); },
     close: async () => { if (await confirmLeave()) { cancelLoad(); update({ visible: false }); } },

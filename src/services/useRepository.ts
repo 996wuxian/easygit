@@ -23,7 +23,7 @@ function remember(recents: RecentRepository[]) {
   try { appStorage.setItem(RECENTS_KEY, JSON.stringify(recents)); } catch { /* storage can be unavailable */ }
 }
 
-export function useRepository(onReady: () => void) {
+export function useRepository(onReady: () => void, editorDocument?: Document | null) {
   const [snapshot, setSnapshot] = useState<RepositorySnapshot>(emptyRepository);
   const [recents, setRecents] = useState(loadRecents);
   const [busy, setBusy] = useState(false);
@@ -209,12 +209,13 @@ export function useRepository(onReady: () => void) {
 
   useEffect(() => {
     if (!hasRepository) return;
-    let focused = document.hasFocus();
+    const documents = editorDocument ? [document, editorDocument] : [document];
+    const focused = new Set(documents.filter(host => host.hasFocus()));
     let disposed = false;
     let reading = false;
     let delay = 8000;
     let timer: number | undefined;
-    const active = () => !disposed && focused && document.visibilityState === 'visible';
+    const active = () => !disposed && documents.some(host => focused.has(host) && host.visibilityState === 'visible');
     const stop = () => { window.clearTimeout(timer); timer = undefined; };
     const schedule = () => {
       stop();
@@ -233,24 +234,30 @@ export function useRepository(onReady: () => void) {
         schedule();
       }
     };
-    const focus = () => { focused = true; delay = 8000; stop(); void poll(true); };
-    const blur = () => { focused = false; stop(); };
-    const visibility = () => {
-      if (document.visibilityState === 'visible' && document.hasFocus()) focus();
-      else blur();
-    };
+    const subscriptions = documents.map(host => {
+      const view = host.defaultView;
+      const focus = () => { focused.add(host); delay = 8000; stop(); void poll(true); };
+      const blur = () => { focused.delete(host); if (!active()) stop(); };
+      const visibility = () => {
+        if (host.visibilityState === 'visible' && host.hasFocus()) focus();
+        else blur();
+      };
+      view?.addEventListener('focus', focus);
+      view?.addEventListener('blur', blur);
+      host.addEventListener('visibilitychange', visibility);
+      return () => {
+        view?.removeEventListener('focus', focus);
+        view?.removeEventListener('blur', blur);
+        host.removeEventListener('visibilitychange', visibility);
+      };
+    });
     schedule();
-    window.addEventListener('focus', focus);
-    window.addEventListener('blur', blur);
-    document.addEventListener('visibilitychange', visibility);
     return () => {
       disposed = true;
       stop();
-      window.removeEventListener('focus', focus);
-      window.removeEventListener('blur', blur);
-      document.removeEventListener('visibilitychange', visibility);
+      subscriptions.forEach(unsubscribe => unsubscribe());
     };
-  }, [hasRepository, snapshot.path, refresh]);
+  }, [hasRepository, snapshot.path, refresh, editorDocument]);
 
   const run = useCallback(async (label: string | ((snapshot: RepositorySnapshot) => { message: string; error?: boolean }), operation: (path: string) => Promise<RepositorySnapshot>, formatError: (error: unknown) => string = String, task: RepositoryTask = { kind: 'operation', label: '正在执行仓库操作…' }, { confirmDrafts = true } = {}) => {
     if (busyRef.current || !snapshotRef.current.path) return false;

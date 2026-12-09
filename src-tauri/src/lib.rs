@@ -1,3 +1,4 @@
+mod file_editor_window;
 mod git;
 mod process;
 mod project;
@@ -561,7 +562,11 @@ pub fn run() {
         .manage(git::FileSearchState::default())
         .manage(git::CloneState::default())
         .manage(git::BlameState::default())
-        .setup(tray::setup)
+        .setup(|app| {
+            tray::setup(app)?;
+            file_editor_window::setup(app)?;
+            Ok(())
+        })
         .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             updates::check_for_updates,
@@ -571,6 +576,7 @@ pub fn run() {
             tray::register_window_lifecycle,
             tray::show_main_window,
             tray::exit_app,
+            file_editor_window::set_file_editor_visibility,
             list_stashes,
             save_stash,
             act_on_stash,

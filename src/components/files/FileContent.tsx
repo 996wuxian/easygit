@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { EditorDocument } from './useFileEditor';
+import type { FileReference } from './referencePaths';
 import { svgPreviewUrl } from './imagePreview';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export function FileContent({ doc, readOnly, onChange, onSave, onFollow }: {
-  doc: EditorDocument; readOnly: boolean; onChange: (content: string) => void; onSave: () => void; onFollow: (files: string[]) => void;
+export function FileContent({ doc, readOnly, onChange, onSave, onFollow, notify }: {
+  doc: EditorDocument; readOnly: boolean; onChange: (content: string) => void; onSave: () => void;
+  onFollow: (reference: FileReference) => void; notify?: (message: string, error?: boolean) => void;
 }) {
   const image = doc.original.image;
   const svgSourceAvailable = image?.mime === 'image/svg+xml' && doc.original.content !== null;
@@ -39,7 +41,7 @@ export function FileContent({ doc, readOnly, onChange, onSave, onFollow }: {
         }} />
       </div> : doc.original.content !== null ?
       <Suspense fallback={<div className="files-message" role="status">正在加载编辑器…</div>}>
-        <CodeEditor file={doc.file} content={doc.draft} target={doc.target} readOnly={readOnly} onChange={onChange} onSave={onSave} onFollow={onFollow} />
+        <CodeEditor repository={doc.repository} file={doc.file} content={doc.draft} target={doc.target} readOnly={readOnly} onChange={onChange} onSave={onSave} onFollow={onFollow} notify={notify} />
       </Suspense> : <div className="files-message">{doc.original.reason ?? '此文件暂不支持预览。'}</div>}
   </div>;
 }

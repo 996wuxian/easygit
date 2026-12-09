@@ -13,8 +13,8 @@ function lineEndingLabel(lineEnding: ProjectLineEnding) {
   return lineEnding === 'mixed' ? '混合换行' : lineEnding.toUpperCase();
 }
 
-export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, onResolveConflict, onDelete, onPaste, notify }: {
-  editor: FileEditor; snapshot: RepositorySnapshot; busy: boolean; refreshKey: string;
+export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, onResolveConflict, onDelete, onPaste, notify, standalone = false }: {
+  editor: FileEditor; snapshot: RepositorySnapshot; busy: boolean; refreshKey: string; standalone?: boolean;
   onOpen: (file: string, position?: FilePosition) => void; onResolveConflict: (file: string) => void;
 } & FileActionsProps) {
   const doc = editor.document;
@@ -34,9 +34,7 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
       </li>)}
     </ul>
   </section>;
-  return <>
-    <Dialog title="项目文件编辑器" className="file-editor-dialog" onClose={() => { void editor.close(); }}>
-      <div className="file-editor-layout">
+  const layout = <div className="file-editor-layout">
         <aside className="file-editor-sidebar"><FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} refreshKey={refreshKey} revision={snapshot.revision} selected={doc?.file} onOpen={onOpen} busy={busy} onDelete={onDelete} onPaste={onPaste} notify={notify} belowSearch={openFiles} /></aside>
         <section className="file-editor-main" aria-label="文件内容">
           <div className="file-editor-toolbar">{image ? <IconPhoto size={17} /> : <IconFileCode size={17} />}<span className="editor-file-path" title={doc?.file}>{doc?.file ?? '读取文件'}</span>{editor.dirty && <span className="editor-dirty">未保存</span>}<button className="text-button" disabled={editor.saving || editor.loading || !doc} onClick={editor.reload} title="重新读取磁盘内容"><IconRefresh size={15} />重新读取</button>{editable && <button className="primary-button" disabled={!canSave} onClick={() => { void editor.save(); }}><IconDeviceFloppy size={16} />{editor.saving ? '正在保存' : '保存'}<kbd>Ctrl S</kbd></button>}</div>
@@ -51,13 +49,16 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
             return <div key={item.key} className="file-editor-document" hidden={!active}>
               <FileContent doc={item} readOnly={!active || editor.saving || busy || conflicted || Boolean(item.original.readOnly)}
                 onChange={draft => editor.change(draft, item.key)} onSave={() => { if (active && canSave) void editor.save(); }}
-                onFollow={files => { void editor.openRelated(files, item.key, onOpen); }} />
+                onFollow={reference => { void editor.openRelated(reference, item.key, onOpen); }} notify={notify} />
             </div>;
           })}
-          <footer className="file-editor-footer"><span>{image ? `${image.mime === 'image/svg+xml' ? 'SVG' : image.mime.split('/')[1].toUpperCase()} · ${imageSizeLabel(image.size)}` : doc ? (doc.original.content !== null ? `${doc.original.bom ? 'UTF-8 BOM' : 'UTF-8'} · ${lineEndingLabel(doc.original.lineEnding)}` : '只读文件') : '工作区文件'}</span>{doc?.file.toLowerCase().endsWith('.vue') && doc.original.content !== null && <span>Ctrl + 单击跳转 Vue 组件</span>}<span>{editor.dirty ? '修改尚未写入磁盘' : image && doc?.original.content === null ? (doc.original.reason ?? '图片仅供预览') : readOnlyDoc && doc?.original.content !== null ? '仅供只读查看，请使用外部编辑器修改' : '保存后可在工作区查看差异并暂存'}</span></footer>
+          <footer className="file-editor-footer"><span>{image ? `${image.mime === 'image/svg+xml' ? 'SVG' : image.mime.split('/')[1].toUpperCase()} · ${imageSizeLabel(image.size)}` : doc ? (doc.original.content !== null ? `${doc.original.bom ? 'UTF-8 BOM' : 'UTF-8'} · ${lineEndingLabel(doc.original.lineEnding)}` : '只读文件') : '工作区文件'}</span>{doc && /\.(vue|html?|[cm]?[jt]s|[jt]sx)$/i.test(doc.file) && doc.original.content !== null && <span>Ctrl + 单击跳转文件引用</span>}<span>{editor.dirty ? '修改尚未写入磁盘' : image && doc?.original.content === null ? (doc.original.reason ?? '图片仅供预览') : readOnlyDoc && doc?.original.content !== null ? '仅供只读查看，请使用外部编辑器修改' : '保存后可在工作区查看差异并暂存'}</span></footer>
         </section>
-      </div>
-    </Dialog>
+  </div>;
+  return <>
+    {standalone
+      ? <main className="file-editor-window" aria-label="项目文件编辑器" inert={editor.confirming}>{layout}</main>
+      : <Dialog title="项目文件编辑器" className="file-editor-dialog" onClose={() => { void editor.close(); }}>{layout}</Dialog>}
     {editor.confirming && <Dialog title="文件尚未保存" onClose={() => { void editor.decide('cancel'); }}>
       <p className="dialog-description"><code>{doc?.file}</code> 有未保存的修改，如何处理？</p>
       {editor.error && <p className="error-color" role="alert">{editor.error}</p>}

@@ -1,38 +1,46 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useDocumentScope } from './DocumentScope';
 import './context-menu.css';
 
-export function ContextMenu({ x, y, label, onClose, children }: {
-  x: number; y: number; label: string; onClose: () => void; children: ReactNode;
+export function ContextMenu({ x, y, label, onClose, children, compact = false }: {
+  x: number; y: number; label: string; onClose: () => void; children: ReactNode; compact?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const document = useDocumentScope();
+  const window = document.defaultView!;
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const [position, setPosition] = useState({ left: x, top: y });
   useLayoutEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
     const root = rootRef.current;
-    if (root) {
-      setPosition({ left: Math.max(8, Math.min(x, innerWidth - root.offsetWidth - 8)), top: Math.max(8, Math.min(y, innerHeight - root.offsetHeight - 8)) });
-      root.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
-    }
-    return () => { if (previous?.isConnected) previous.focus({ preventScroll: true }); };
-  }, [x, y]);
-  useEffect(() => {
-    const outside = (event: Event) => { if (event.target instanceof Node && !rootRef.current?.contains(event.target)) closeRef.current(); };
+    if (!root) return;
+    const previous = document.activeElement as HTMLElement | null;
+    setPosition({ left: Math.max(8, Math.min(x, window.innerWidth - root.offsetWidth - 8)), top: Math.max(8, Math.min(y, window.innerHeight - root.offsetHeight - 8)) });
+    root.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
     const close = () => closeRef.current();
+    const outside = (event: Event) => { if (!event.composedPath().includes(root)) close(); };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('scroll', outside, true);
+    if (compact) {
+      document.addEventListener('focusin', outside, true);
+      document.addEventListener('wheel', close, { capture: true, passive: true });
+    }
     window.addEventListener('resize', close);
     window.addEventListener('blur', close);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('scroll', outside, true);
+      if (compact) {
+        document.removeEventListener('focusin', outside, true);
+        document.removeEventListener('wheel', close, true);
+      }
       window.removeEventListener('resize', close);
       window.removeEventListener('blur', close);
+      if (previous?.isConnected && root.contains(document.activeElement)) previous.focus({ preventScroll: true });
     };
-  }, []);
-  return createPortal(<div className="context-menu" role="menu" aria-label={label} ref={rootRef} style={position}
+  }, [window, document, x, y, compact]);
+  return createPortal(<div className={`context-menu${compact ? ' context-menu--compact' : ''}`} role="menu" aria-label={label} ref={rootRef} style={position}
     onContextMenu={event => event.preventDefault()} onKeyDown={event => {
       event.stopPropagation();
       const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));

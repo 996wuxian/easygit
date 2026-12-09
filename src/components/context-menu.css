@@ -1,4 +1,5 @@
 .context-menu { position: fixed; z-index: 1200; width: 276px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-popover); }
+.context-menu--compact { width: max-content; padding: 4px; }
 .context-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 8px 10px; border-radius: var(--radius-xs, 6px); text-align: left; font-size: var(--text-sm, 13px); }
 .context-menu > button > svg { flex-shrink: 0; color: var(--text-muted); }
 .context-menu > button:not(:disabled):hover, .context-menu > button:focus-visible { outline: none; background: var(--bg-card-hover); }

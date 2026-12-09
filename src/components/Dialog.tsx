@@ -1,8 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { IconX } from '@tabler/icons-react';
+import { useDocumentScope } from './DocumentScope';
 
 export function Dialog({ title, onClose, children, className = '', hideHeading = false }: { title: string; onClose: () => void; children: ReactNode; className?: string; hideHeading?: boolean }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const document = useDocumentScope();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
@@ -26,7 +28,7 @@ export function Dialog({ title, onClose, children, className = '', hideHeading =
     };
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('keydown', key); previous?.focus({ preventScroll: true }); };
-  }, []);
+  }, [document]);
   return <div className="dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className={`dialog ${className}`} role="dialog" aria-modal="true" aria-label={title} ref={dialogRef}>
       {!hideHeading && <div className="dialog-heading"><h2>{title}</h2><button className="icon-button" aria-label="关闭对话框" onClick={onClose}><IconX size={18} /></button></div>}

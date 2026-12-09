@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { Window as TestWindow } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as tauriEvents from '@tauri-apps/api/event';
 import App from './App';
 import * as service from './services/git';
 import { appStorage } from './services/storage';
@@ -11,6 +13,7 @@ import { defaultPanelLayout, PANEL_LAYOUT_STORAGE_KEY } from './layout/model';
 
 const ready = () => {};
 vi.mock('./components/WindowControls', () => ({ WindowControls: () => null }));
+vi.mock('@tauri-apps/api/event', { spy: true });
 const workspace = { ...service.emptyRepository(), name: 'Project', path: 'X:/Projects/Project', branch: 'main' };
 let host: HTMLDivElement;
 let root: Root;
@@ -111,6 +114,42 @@ describe('侧栏直接打开隐藏面板', () => {
     await click('项目文件');
     expect(host.querySelector('[role="dialog"][aria-label="打开一个 Git 仓库"]')).not.toBeNull();
     expect(project.files).not.toHaveBeenCalled();
+  });
+
+  it('在独立窗口复用编辑器，关闭后保留主窗口的项目文件面板', async () => {
+    vi.mocked(project.files).mockResolvedValue({ entries: ['README.md', 'second.txt'].map(path => ({
+      name: path, path, directory: false, blocked: false, ignored: false,
+    })), truncated: false });
+    vi.spyOn(project, 'readFile').mockResolvedValue({ content: 'Project', revision: '1', bom: false, lineEnding: 'lf', reason: null });
+    const popup = new TestWindow({ url: 'http://localhost/file-editor.html' });
+    popup.document.body.innerHTML = '<div id="root"></div>';
+    const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    const invoke = vi.spyOn(service, 'invokeCommand').mockResolvedValue(undefined);
+    let closeWindow: () => void = () => { throw new Error('编辑器关闭事件未注册'); };
+    vi.spyOn(tauriEvents, 'listen').mockImplementation(async (event, handler) => {
+      if (event === 'easygit://file-editor-close-requested') closeWindow = () => handler({ event, id: 0, payload: undefined as never });
+      return () => {};
+    });
+    try {
+      localStorage.setItem('esaygit.recent.v1', JSON.stringify([workspace]));
+      await act(async () => root.render(<App onReady={ready} nativeFileEditor />));
+      await click('打开仓库 Project');
+      await click('项目文件');
+      await click('打开文件 README.md');
+      expect(popup.document.querySelector('main[aria-label="项目文件编辑器"] .editor-file-path')?.textContent).toBe('README.md');
+      expect(document.querySelector('[aria-label="项目文件编辑器"]')).toBeNull();
+
+      await click('打开文件 second.txt');
+      expect(popup.document.querySelector('.editor-file-path')?.textContent).toBe('second.txt');
+      expect(open).toHaveBeenCalledTimes(1);
+      await act(async () => closeWindow());
+      expect(invoke).toHaveBeenLastCalledWith('set_file_editor_visibility', { visible: false });
+      expect(popup.document.querySelector('.file-editor-window')).toBeNull();
+      expect(host.querySelector('.eg-panel--files.eg-panel--maximized')).not.toBeNull();
+    } finally {
+      await act(async () => root.render(null));
+      await popup.happyDOM.close();
+    }
   });
 
   it('仅最大化时显示根目录粘贴，目录菜单粘贴到选中目录并刷新文件树', async () => {

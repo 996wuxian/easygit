@@ -35,11 +35,13 @@ import { FileTree } from './components/files/FileTree';
 import { getProjectFileChanges, type ProjectFileTarget } from './components/files/fileChanges';
 import { FileEditorDialog } from './components/files/FileEditorDialog';
 import { useFileEditor } from './components/files/useFileEditor';
+import { useFileEditorWindow } from './components/files/useFileEditorWindow';
+import { DocumentScope } from './components/DocumentScope';
 import { confirmPendingChanges } from './services/pendingChanges';
 import type { FilePosition } from './services/project';
 import { APP_VERSION } from './services/appInfo';
 import { useAppUpdates } from './services/useAppUpdates';
-import { git, isDesktop, type DiffBlock, type GitCommit, type MergePreview } from './services/git';
+import { git, invokeCommand, isDesktop, type DiffBlock, type GitCommit, type MergePreview } from './services/git';
 import { generateCommitMessage, parseGeneratedCommitMessage, type AiCommitSettings } from './services/ai';
 import { commitStatus } from './components/commits/model';
 import { useRepository, type RecentRepository } from './services/useRepository';
@@ -78,12 +80,16 @@ function ChangesPanelWithDraft({ onDraftError, ...props }: Omit<ComponentProps<t
   return <ChangesPanel {...props} message={message} onMessageChange={next => setCommitDraft(props.snapshot.path, next, onDraftError)} />;
 }
 
-export default function App({ onReady }: { onReady: () => void }) {
-  const repo = useRepository(onReady);
+export default function App({ onReady, nativeFileEditor = false }: { onReady: () => void; nativeFileEditor?: boolean }) {
+  const [editorDocument, setEditorDocument] = useState<Document | null>(null);
+  const repo = useRepository(onReady, editorDocument);
   const updates = useAppUpdates();
   const panels = usePanelLayout();
   const { snapshot, hasRepository, busy, syncing, notify } = repo;
-  const editor = useFileEditor(snapshot, repo.saveFile);
+  const editor = useFileEditor(snapshot, repo.saveFile, editorDocument);
+  const [theme, setTheme] = useState(readTheme);
+  const editorWindow = useFileEditorWindow(nativeFileEditor, hasRepository && editor.visible, editor.confirming, theme,
+    editorDocument, setEditorDocument, editor.close, notify);
   const [fileTreeVersion, setFileTreeVersion] = useState(0);
   const filesRefreshKey = JSON.stringify([snapshot.head, snapshot.files.map(file => file.path), fileTreeVersion]);
   const deleteProjectEntry = async (file: string, directory: boolean) => {
@@ -100,10 +106,13 @@ export default function App({ onReady }: { onReady: () => void }) {
       if (!await confirmPendingChanges()) return;
       await editor.close();
       setConflictFile(file);
+      if (nativeFileEditor) await invokeCommand('show_main_window').catch(error => notify(String(error), true));
     })();
-    else void editor.open(file, position);
+    else {
+      editorWindow.focus();
+      void editor.open(file, position);
+    }
   };
-  const [theme, setTheme] = useState(readTheme);
   const [aiSettings, setAiSettings] = useState(readAiSettings);
   const [generatingCommitMessage, setGeneratingCommitMessage] = useState(false);
   const [modal, setModal] = useState<Modal>(null);
@@ -361,9 +370,10 @@ export default function App({ onReady }: { onReady: () => void }) {
     }, 80);
   };
 
+  const editorModalOpen = editorWindow.inline && editor.visible;
   useEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
-      if (editor.visible || removal || discardConfirmation || conflictFile || blockDiscard || busy && ['clone', 'init', 'remotes'].includes(modal ?? '')) {
+      if (editorModalOpen || removal || discardConfirmation || conflictFile || blockDiscard || busy && ['clone', 'init', 'remotes'].includes(modal ?? '')) {
         if ((event.ctrlKey || event.metaKey) && ['k', 'o', 'r'].includes(event.key.toLowerCase())) event.preventDefault();
         return;
       }
@@ -374,7 +384,7 @@ export default function App({ onReady }: { onReady: () => void }) {
     };
     window.addEventListener('keydown', shortcuts);
     return () => window.removeEventListener('keydown', shortcuts);
-  }, [modal, busy, editor.visible, removal, discardConfirmation, conflictFile, blockDiscard, repo.refresh]);
+  }, [modal, busy, editorModalOpen, removal, discardConfirmation, conflictFile, blockDiscard, repo.refresh]);
 
   const actions = useMemo(() => [
     { id: 'open', icon: IconFolderOpen, title: '打开本地仓库', detail: '输入 Git 项目目录', shortcut: 'Ctrl O', run: () => setModal('open') },
@@ -548,7 +558,11 @@ export default function App({ onReady }: { onReady: () => void }) {
     {modal === 'about' && <AboutDialog updates={updates} onClose={closeModal} />}
     {modal === 'workspace-groups' && <WorkspaceGroupsDialog organization={organization} workspaces={workspaces} onCreate={handleCreateGroup} onUpdate={handleUpdateGroup} onDelete={handleDeleteGroup} onClose={closeModal} />}
     {modal === 'project-notes' && hasRepository && <ProjectNotesDialog key={snapshot.path} path={snapshot.path} name={snapshot.name} onClose={closeModal} />}
-    {editor.visible && hasRepository && createPortal(<FileEditorDialog editor={editor} snapshot={snapshot} busy={busy} refreshKey={filesRefreshKey} onOpen={openFile} onResolveConflict={openFile} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />, document.body)}
+    {editor.visible && hasRepository && (editorDocument || editorWindow.inline) && createPortal(
+      <DocumentScope.Provider value={editorDocument}>
+        <FileEditorDialog standalone={Boolean(editorDocument)} editor={editor} snapshot={snapshot} busy={busy} refreshKey={filesRefreshKey} onOpen={openFile} onResolveConflict={openFile} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />
+        {editorDocument && repo.notices.length > 0 && <ToastStack notices={repo.notices} onDismiss={repo.dismissNotice} />}
+      </DocumentScope.Provider>, editorDocument?.getElementById('root') ?? document.body)}
 
     {mergeRequest && <BranchMergeDialog key={`${snapshot.path}:${mergeRequest.sourceRemote}:${mergeRequest.source}:${mergeRequest.targetRemote}:${mergeRequest.target}`} path={snapshot.path} source={mergeRequest.source} sourceRemote={mergeRequest.sourceRemote} target={mergeRequest.target} targetRemote={mergeRequest.targetRemote} busy={busy} hasChanges={snapshot.files.length > 0} operation={snapshot.operation} onClose={() => setMergeRequest(null)} onConfirm={(preview: MergePreview) => repo.merge(preview)} onSelectCommit={commit => { setCommitDetailStatus(`待合并提交 · ${mergeRequest.source} → ${mergeRequest.target}`); setSelectedCommit(commit); }} />}
 

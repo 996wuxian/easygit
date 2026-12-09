@@ -157,4 +157,19 @@ describe('多个打开文件', () => {
     expect(editor.document?.file).toBe('src/card/index.vue');
     expect(editor.documents.map(doc => doc.file)).toEqual(['src/page.vue', 'src/card/index.vue']);
   });
+
+  it('解析已安装依赖的导入入口，并保留原文件的草稿', async () => {
+    await act(async () => editor.open('src/pages/page.vue'));
+    await act(async () => editor.change('draft'));
+    vi.mocked(project.readFile).mockImplementation(async (_repository, file) => {
+      if (file === 'node_modules/@scope/package/package.json') {
+        return { ...text, content: JSON.stringify({ exports: { './widget': { import: './lib/widget.mjs', default: './lib/widget.cjs' } } }) };
+      }
+      if (file === 'node_modules/@scope/package/lib/widget.mjs') return text;
+      throw new Error('missing');
+    });
+    await act(async () => editor.openRelated({ name: '@scope/package', subpath: 'widget' }, editor.document!.key, vi.fn()));
+    expect(editor.document?.file).toBe('node_modules/@scope/package/lib/widget.mjs');
+    expect(editor.documents.find(doc => doc.file === 'src/pages/page.vue')?.draft).toBe('draft');
+  });
 });

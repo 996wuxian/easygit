@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { IconFolderOpen } from '@tabler/icons-react';
 import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
 import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language';
@@ -6,6 +7,9 @@ import { tags } from '@lezer/highlight';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { createEditorSearchPanel } from './editorSearchPanel';
+import { ContextMenu } from '../ContextMenu';
+import { editorReferences, referenceAtMouse, revealImageReference, type ImageReferenceMenu } from './editorReferences';
+import type { FileReference } from './referencePaths';
 import type { EditorDocument } from './useFileEditor';
 
 const highlighting = HighlightStyle.define([
@@ -20,14 +24,14 @@ const highlighting = HighlightStyle.define([
   { tag: tags.heading, class: 'editor-token-heading' },
 ]);
 
-async function language(file: string, follow: (files: string[]) => void): Promise<Extension> {
+async function language(file: string, references: Extension, follow: (files: string[]) => void): Promise<Extension> {
   const extension = file.split('.').pop()?.toLowerCase();
   switch (extension) {
-    case 'js': case 'jsx': case 'ts': case 'tsx': case 'mjs': case 'cjs':
-      return (await import('@codemirror/lang-javascript')).javascript({ typescript: extension === 'ts' || extension === 'tsx', jsx: extension === 'jsx' || extension === 'tsx' });
+    case 'js': case 'jsx': case 'ts': case 'tsx': case 'mjs': case 'cjs': case 'mts': case 'cts':
+      return [(await import('@codemirror/lang-javascript')).javascript({ typescript: ['ts', 'tsx', 'mts', 'cts'].includes(extension), jsx: extension === 'jsx' || extension === 'tsx' }), references];
     case 'json': return (await import('@codemirror/lang-json')).json();
-    case 'html': return (await import('@codemirror/lang-html')).html();
-    case 'vue': return (await import('./vueNavigation')).vueNavigation(file, follow);
+    case 'html': case 'htm': return [(await import('@codemirror/lang-html')).html(), references];
+    case 'vue': return [references, (await import('./vueNavigation')).vueNavigation(file, follow)];
     case 'css': case 'scss': return (await import('@codemirror/lang-css')).css();
     case 'md': case 'mdx': return (await import('@codemirror/lang-markdown')).markdown();
     case 'rs': return (await import('@codemirror/lang-rust')).rust();
@@ -36,19 +40,22 @@ async function language(file: string, follow: (files: string[]) => void): Promis
   }
 }
 
-export default function CodeEditor({ file, content, readOnly, target, onChange, onSave, onFollow }: {
-  file: string; content: string; readOnly: boolean; onChange: (value: string) => void; onSave: () => void;
-  target?: EditorDocument['target']; onFollow: (files: string[]) => void;
+export default function CodeEditor({ repository, file, content, readOnly, target, onChange, onSave, onFollow, notify }: {
+  repository: string; file: string; content: string; readOnly: boolean; onChange: (value: string) => void; onSave: () => void;
+  target?: EditorDocument['target']; onFollow: (reference: FileReference) => void; notify?: (message: string, error?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const [imageMenu, setImageMenu] = useState<ImageReferenceMenu | null>(null);
   const callbacks = useRef({ onChange, onSave, onFollow });
   callbacks.current = { onChange, onSave, onFollow };
   const editable = useRef(new Compartment());
   useEffect(() => {
     const mode = new Compartment();
-    const styleNonce = document.querySelector<HTMLStyleElement>('style[nonce]')?.nonce;
-    const editor = new EditorView({ parent: host.current!, state: EditorState.create({ doc: content, extensions: [
+    const parent = host.current!;
+    const root = parent.ownerDocument;
+    const styleNonce = root.querySelector<HTMLStyleElement>('style[nonce]')?.nonce;
+    const editor = new EditorView({ parent, root, state: EditorState.create({ doc: content, extensions: [
       ...(styleNonce ? [EditorView.cspNonce.of(styleNonce)] : []),
       lineNumbers(), drawSelection(), highlightActiveLine(), history(), indentOnInput(), bracketMatching(),
       syntaxHighlighting(highlighting), search({ top: true, createPanel: createEditorSearchPanel }), highlightSelectionMatches(),
@@ -60,7 +67,8 @@ export default function CodeEditor({ file, content, readOnly, target, onChange, 
     ] }) });
     view.current = editor;
     let disposed = false;
-    void language(file, files => callbacks.current.onFollow(files)).then(extension => { if (!disposed) editor.dispatch({ effects: mode.reconfigure(extension) }); }).catch(() => { /* Plain text remains editable if a language chunk fails. */ });
+    const follow = (reference: FileReference) => callbacks.current.onFollow(reference);
+    void language(file, editorReferences(file, repository, follow, setImageMenu), follow).then(extension => { if (!disposed) editor.dispatch({ effects: mode.reconfigure(extension) }); }).catch(() => { /* Plain text remains editable if a language chunk fails. */ });
     return () => { disposed = true; view.current = null; editor.destroy(); };
     // The parent gives each loaded document a stable key. React updates must not reset undo history.
   }, []);
@@ -78,5 +86,19 @@ export default function CodeEditor({ file, content, readOnly, target, onChange, 
     editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
     editor.focus();
   }, [target]);
-  return <div ref={host} className="project-code-editor" />;
+  return <>
+    <div ref={host} className="project-code-editor" onContextMenu={event => {
+      if (!view.current) return;
+      const files = referenceAtMouse(view.current, file, event)?.imageFiles;
+      if (!files) return;
+      event.preventDefault();
+      setImageMenu({ files, x: event.clientX, y: event.clientY });
+    }} />
+    {imageMenu && <ContextMenu compact x={imageMenu.x} y={imageMenu.y} label="图片引用操作" onClose={() => setImageMenu(null)}>
+      <button type="button" role="menuitem" onClick={() => {
+        setImageMenu(null);
+        void revealImageReference(repository, imageMenu.files).catch(error => notify?.(`无法打开图片所在位置：${String(error)}`, true));
+      }}><IconFolderOpen size={16} />打开文件所在位置</button>
+    </ContextMenu>}
+  </>;
 }

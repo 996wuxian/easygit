@@ -4,6 +4,7 @@ import { IconClipboard, IconCopy, IconFolderOpen, IconLink, IconTrash } from '@t
 import { project } from '../../services/project';
 import { ContextMenu } from '../ContextMenu';
 import { Dialog } from '../Dialog';
+import { useDocumentScope } from '../DocumentScope';
 
 type Entry = { path: string; directory: boolean; blocked?: boolean };
 export interface FileActionsProps {
@@ -14,6 +15,7 @@ export interface FileActionsProps {
 }
 
 export function useFileActions(repository: string, props: FileActionsProps, onRefresh: () => void) {
+  const document = useDocumentScope();
   const [menu, setMenu] = useState<(Entry & { x: number; y: number }) | null>(null);
   const [deleting, setDeleting] = useState<Entry | null>(null);
   const [working, setWorking] = useState(false);
@@ -26,7 +28,7 @@ export function useFileActions(repository: string, props: FileActionsProps, onRe
       else if (action === 'copy') { await project.copyEntry(repository, entry.path); notify('已复制，可在项目目录或资源管理器中粘贴'); }
       else {
         const path = action === 'relative' ? entry.path : await project.entryPath(repository, entry.path);
-        await navigator.clipboard.writeText(path);
+        await document.defaultView!.navigator.clipboard.writeText(path);
         notify(action === 'relative' ? '已复制项目相对路径' : '已复制绝对路径');
       }
     } catch (error) { notify(`操作失败：${error instanceof Error ? error.message : String(error)}`, true); }

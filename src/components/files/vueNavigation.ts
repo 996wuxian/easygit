@@ -93,7 +93,7 @@ export function vueNavigation(file: string, follow: (files: string[]) => void) {
   return [language, Prec.high(EditorView.domEventHandlers({
     mousedown(event, view) {
       if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return false;
-      if (!(event.target instanceof Node) || !view.contentDOM.contains(event.target)) return false;
+      if (!view.contentDOM.contains(event.target as Node | null)) return false;
       const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (position === null) return false;
       if (parsedDocument !== view.state.doc) {

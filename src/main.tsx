@@ -49,7 +49,7 @@ async function startApp() {
     if (isDesktop()) {
       await initializeWindowLifecycle();
     }
-    root.render(<StrictMode><ErrorBoundary><App onReady={finishBoot} /></ErrorBoundary></StrictMode>);
+    root.render(<StrictMode><ErrorBoundary><App onReady={finishBoot} nativeFileEditor={isDesktop()} /></ErrorBoundary></StrictMode>);
   } catch (error) {
     root.render(<main className="fatal-state"><h1>本地数据暂时无法加载</h1><p>{String(error)}</p><button className="primary-button" onClick={() => location.reload()}>重新加载</button></main>);
     finishBoot();
