@@ -1,6 +1,6 @@
 use super::{
-    command, error_text, output_mode, run, snapshot, validate_files, with_repository, OutputMode,
-    RepositorySnapshot,
+    command, error_text, output_mode, paths_stdin, run, snapshot, validate_files, with_repository,
+    OutputMode, RepositorySnapshot,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
@@ -8,9 +8,8 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
@@ -165,21 +164,11 @@ fn ignored_paths(root: &Path, entries: &[ProjectEntry]) -> Result<HashSet<String
     if entries.is_empty() {
         return Ok(HashSet::new());
     }
-    // NUL-delimited stdin handles every filename and avoids Windows command-line
-    // limits. A temporary file avoids blocking on a full stdin pipe.
-    let mut input = tempfile::tempfile().map_err(|error| error.to_string())?;
-    for entry in entries {
-        input
-            .write_all(entry.path.as_bytes())
-            .and_then(|_| input.write_all(&[0]))
-            .map_err(|error| error.to_string())?;
-    }
-    input
-        .seek(SeekFrom::Start(0))
+    let input = paths_stdin(entries.iter().map(|entry| entry.path.as_str()))
         .map_err(|error| error.to_string())?;
     let mut git = command(Some(root));
     git.args(["--no-literal-pathspecs", "check-ignore", "-z", "--stdin"])
-        .stdin(Stdio::from(input));
+        .stdin(input);
     let result = crate::process::output_with_limit(
         &mut git,
         Duration::from_secs(60),

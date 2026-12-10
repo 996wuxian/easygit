@@ -60,6 +60,7 @@ pub use merge::{
 };
 use std::{
     collections::{HashMap, HashSet},
+    io::{self, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{Arc, Mutex, OnceLock},
@@ -194,18 +195,22 @@ const DIFF_LIMIT: usize = 2 * 1024 * 1024;
 const STDERR_LIMIT: usize = 1024 * 1024;
 
 fn output_mode(root: Option<&Path>, args: &[&str], mode: OutputMode) -> Result<Output, String> {
-    #[cfg(test)]
-    GIT_COMMAND_COUNT.with(|count| count.set(count.get() + 1));
     let mut command = command(root);
     command.args(args);
+    command_output(&mut command, mode)
+}
+
+fn command_output(command: &mut Command, mode: OutputMode) -> Result<Output, String> {
+    #[cfg(test)]
+    GIT_COMMAND_COUNT.with(|count| count.set(count.get() + 1));
     let timeout = Duration::from_secs(60);
     let result = match mode {
-        OutputMode::Default => crate::process::output_with_timeout(&mut command, timeout),
+        OutputMode::Default => crate::process::output_with_timeout(command, timeout),
         OutputMode::Bounded(limit) => {
-            crate::process::output_with_limit(&mut command, timeout, limit, STDERR_LIMIT)
+            crate::process::output_with_limit(command, timeout, limit, STDERR_LIMIT)
         }
         OutputMode::Prefix(limit) => {
-            crate::process::output_with_prefix(&mut command, timeout, limit, STDERR_LIMIT)
+            crate::process::output_with_prefix(command, timeout, limit, STDERR_LIMIT)
         }
     };
     result.map_err(|error| {
@@ -219,6 +224,17 @@ fn output_mode(root: Option<&Path>, args: &[&str], mode: OutputMode) -> Result<O
             format!("无法启动 Git：{error}")
         }
     })
+}
+
+fn paths_stdin<'a>(paths: impl IntoIterator<Item = &'a str>) -> io::Result<Stdio> {
+    // A temporary file avoids blocking on a full stdin pipe.
+    let mut input = tempfile::tempfile()?;
+    for path in paths {
+        input.write_all(path.as_bytes())?;
+        input.write_all(&[0])?;
+    }
+    input.seek(SeekFrom::Start(0))?;
+    Ok(Stdio::from(input))
 }
 
 fn output(root: Option<&Path>, args: &[&str]) -> Result<Output, String> {
@@ -697,6 +713,7 @@ fn validate_files(files: &[String]) -> Result<(), String> {
     }
     for file in files {
         if file.is_empty()
+            || file.contains('\0')
             || Path::new(file).components().any(|part| {
                 matches!(
                     part,
@@ -831,9 +848,15 @@ pub fn read_staged_diff(path: &str) -> Result<String, String> {
 pub fn stage_files(path: &str, files: &[String]) -> Result<RepositorySnapshot, String> {
     validate_files(files)?;
     with_repository(path, |root| {
-        let mut args = vec!["add", "--"];
-        args.extend(files.iter().map(String::as_str));
-        run(root, &args)?;
+        let input = paths_stdin(files.iter().map(String::as_str))
+            .map_err(|error| format!("无法准备暂存文件列表：{error}"))?;
+        let mut git = command(Some(root));
+        git.args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .stdin(input);
+        let result = command_output(&mut git, OutputMode::Default)?;
+        if !result.status.success() {
+            return Err(error_text(&result));
+        }
         snapshot(root)
     })
 }
@@ -1147,6 +1170,54 @@ mod tests {
     }
 
     #[test]
+    fn stage_single_file_uses_literal_path() {
+        let directory = repo();
+        let root = directory.path();
+        let selected = "-中文 [1].txt";
+        let unselected = "-中文 1.txt";
+        for filename in [selected, unselected] {
+            fs::write(root.join(filename), "contents\n").unwrap();
+        }
+
+        let staged = stage_files(root.to_str().unwrap(), &[selected.to_owned()]).unwrap();
+        assert_eq!(
+            run(root, &["ls-files", "-z"]).unwrap(),
+            format!("{selected}\0").into_bytes()
+        );
+        assert!(staged
+            .files
+            .iter()
+            .any(|file| file.path == selected && file.staged));
+        assert!(staged
+            .files
+            .iter()
+            .any(|file| file.path == unselected && file.untracked));
+    }
+
+    #[test]
+    fn stage_batch_exceeding_windows_command_line_limit() {
+        let directory = repo();
+        let root = directory.path();
+        let suffix = "a".repeat(90);
+        let files: Vec<String> = (0..360)
+            .map(|index| format!("file-{index:03}-{suffix}.txt"))
+            .collect();
+        assert!(files.iter().map(|path| path.len() + 1).sum::<usize>() > 32_767);
+        for filename in &files {
+            fs::write(root.join(filename), "contents\n").unwrap();
+        }
+
+        let staged = stage_files(root.to_str().unwrap(), &files).unwrap();
+        assert_eq!(staged.files.len(), files.len());
+        assert!(staged.files.iter().all(|file| file.staged));
+        let index = run(root, &["ls-files", "-z"]).unwrap();
+        assert_eq!(
+            index.strip_suffix(&[0]).unwrap(),
+            files.join("\0").as_bytes()
+        );
+    }
+
+    #[test]
     fn staged_diff_excludes_unstaged_worktree_changes() {
         let directory = repo();
         let path = directory.path().to_str().unwrap();
@@ -1212,6 +1283,7 @@ mod tests {
         let directory = repo();
         let path = directory.path().to_str().unwrap();
         assert!(stage_files(path, &["../outside.txt".to_owned()]).is_err());
+        assert!(stage_files(path, &["file.txt\0other.txt".to_owned()]).is_err());
         assert!(create_commit(path, " ").is_err());
         assert!(fetch_repository(path).unwrap_err().contains("远程"));
         assert!(push_repository(path).unwrap_err().contains("远程"));
