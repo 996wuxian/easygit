@@ -53,6 +53,7 @@ it('仅在对应区域标记已删除的文件名，目录和冲突文件不显�
   expect(stagedModification.querySelector('del')).toBeNull();
   expect(stagedModification.querySelector('.file-status')?.textContent).toBe('M');
   expect(button('选择未暂存文件 src/conflicted.ts').querySelector('del')).toBeNull();
+  expect(button('选择未暂存文件 src/conflicted.ts').querySelector('.file-status')?.textContent).toBe('冲突');
 });
 
 describe('文件批量操作', () => {

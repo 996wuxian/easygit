@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconSearch, IconX } from '@tabler/icons-react';
+import { IconAlertTriangle, IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconSearch, IconX } from '@tabler/icons-react';
 import { Syntax } from './Syntax';
 import './navigation.css';
 
@@ -60,14 +60,18 @@ export function useDiffNavigation(lines: readonly string[], changes: readonly nu
   return { query, setQuery, matches, matchIndex, changeIndex, changeCount: changes.length, current: matches[matchIndex], moveMatch, moveChange };
 }
 
-export function DiffNavigation({ navigation }: { navigation: ReturnType<typeof useDiffNavigation> }) {
+export function DiffNavigation({ navigation, conflicts = false }: { navigation: ReturnType<typeof useDiffNavigation>; conflicts?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
+  const previous = conflicts ? '上一处冲突' : '上一个变更';
+  const next = conflicts ? '下一处冲突' : '下一个变更';
+  const position = `${navigation.changeIndex + 1}/${navigation.changeCount}`;
   return <div className="diff-navigation" role="group" aria-label="差异导航与搜索">
-    <div className="diff-navigation-group">
-      <button className="icon-button" aria-label="上一个变更" title="上一个变更" disabled={!navigation.changeCount} onClick={() => navigation.moveChange(-1)}><IconArrowUp size={14} /></button>
-      <span className="diff-navigation-count" aria-label="变更位置">{navigation.changeIndex + 1}/{navigation.changeCount}</span>
-      <button className="icon-button" aria-label="下一个变更" title="下一个变更" disabled={!navigation.changeCount} onClick={() => navigation.moveChange(1)}><IconArrowDown size={14} /></button>
-    </div>
+    {(!conflicts || navigation.changeCount > 0) && <div className="diff-navigation-group">
+      <button className="icon-button" aria-label={previous} title={previous} disabled={!navigation.changeCount} onClick={() => navigation.moveChange(-1)}><IconArrowUp size={14} /></button>
+      {conflicts ? <span className="conflict-position" role="status" aria-label="冲突位置"><IconAlertTriangle size={14} />{navigation.changeIndex < 0 ? `${navigation.changeCount} 处冲突` : `冲突 ${position}`}</span>
+        : <span className="diff-navigation-count" aria-label="变更位置">{position}</span>}
+      <button className="icon-button" aria-label={next} title={next} disabled={!navigation.changeCount} onClick={() => navigation.moveChange(1)}><IconArrowDown size={14} /></button>
+    </div>}
     <label className="diff-search-field"><IconSearch size={14} /><input ref={input} aria-label="在差异中搜索" placeholder="搜索差异…" value={navigation.query} onChange={event => navigation.setQuery(event.target.value)} onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); navigation.moveMatch(event.shiftKey ? -1 : 1); }
       if (event.key === 'Escape' && navigation.query) { event.preventDefault(); event.stopPropagation(); navigation.setQuery(''); }

@@ -20,6 +20,37 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('差异导航与搜索', () => {
+  it('按冲突块导航，保留双列前缀、上下文、换行和搜索定位', async () => {
+    const block = '++<<<<<<< HEAD\r\n +const local = 1\r\n++=======\r\n+ const incoming = 2\r\n++>>>>>>> feature';
+    const combined = `diff --cc file.js\n@@@ -1,3 -1,3 +1,8 @@@\n  before\n${block}\r\n- removed\n${block}`;
+    await act(async () => root.render(<UnifiedDiff diff={combined} interactive onDiscardBlock={vi.fn()} />));
+    expect(host.querySelector('pre')?.textContent).toBe(combined);
+    expect(host.querySelector('.diff-block-undo')).toBeNull();
+    expect(host.querySelector('[aria-label="冲突位置"]')?.textContent).toContain('2 处冲突');
+    expect(host.querySelector('.conflict-ours:not([data-label])')?.textContent).toBe(' +const local = 1\r\n');
+    expect(host.querySelector('.conflict-theirs:not([data-label])')?.textContent).toBe('+ const incoming = 2\r\n');
+    await act(async () => button('下一处冲突').click());
+    expect(host.querySelector('[aria-label="冲突位置"]')?.textContent).toContain('1/2');
+    await act(async () => button('上一处冲突').click());
+    expect(host.querySelector('.conflict-current')?.getAttribute('data-label')).toContain('冲突 2');
+    await search('incoming');
+    await act(async () => button('下一个匹配').click());
+    expect(host.querySelector('mark.current')?.closest('.conflict-theirs')).toBeTruthy();
+    expect(host.querySelector('pre')?.textContent).toBe(combined);
+  });
+
+  it('支持 diff3、空版本和自定义长度，不跨区块配对或误认已删除的标记', async () => {
+    const partial = 'diff --combined file\n@@@ -1 -1 +1 @@@\n++<<<<<<< HEAD\n++=======\n@@@ -8 -8 +8 @@@\n++>>>>>>> old\n--<<<<<<< old\n++=======\n++>>>>>>> old\n';
+    const combined = partial + '++<<<<< HEAD\n++||||| base\n++common\n++=====\n++>>>>> other\n';
+    await act(async () => root.render(<UnifiedDiff diff={combined} interactive />));
+    expect(host.querySelector('[aria-label="冲突位置"]')?.textContent).toContain('1 处冲突');
+    expect(host.querySelector('.conflict-base:not([data-label])')?.textContent).toBe('++common\n');
+    expect(host.querySelector('pre')?.textContent).toBe(combined);
+    await act(async () => root.render(<UnifiedDiff diff={partial} interactive />));
+    expect(host.querySelector('[data-label]')).toBeNull();
+    expect(host.querySelector('pre')?.textContent).toBe(partial);
+  });
+
   it('统一差异中导航连续变更块，并搜索大小写不敏感的字面文本', async () => {
     await act(async () => root.render(<UnifiedDiff diff={diff} interactive />));
     await act(async () => button('下一个变更').click());

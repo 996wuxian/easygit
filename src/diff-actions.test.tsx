@@ -109,6 +109,77 @@ describe('差异页文件操作', () => {
 });
 
 describe('冲突解决流程', () => {
+  it('在普通差异面板逐块选择、撤销和预览，确认保存才写入并暂存', async () => {
+    const working = conflictContent + conflictContent.replace('ours', 'local').replace('theirs', 'incoming');
+    vi.mocked(git.conflict).mockResolvedValue({ ...conflict, working });
+    vi.mocked(git.diff).mockResolvedValue('diff --cc test.ts\n@@@ -1 -1 +1 @@@\n++<<<<<<< HEAD\n +ours\n++=======\n+ theirs\n++>>>>>>> feature\n');
+    await openWorkspace({ conflicted: true, indexStatus: 'U', worktreeStatus: 'U' });
+    const panel = host.querySelector('[data-eg-panel="diff"]')!;
+    await click('解决冲突', panel);
+    expect(git.conflict).toHaveBeenCalledWith(workspace.path, file.path);
+    const dialog = document.querySelector('[aria-label="解决文件冲突"]')!;
+    const editor = dialog.querySelector('textarea')!;
+    const result = dialog.querySelector('.conflict-result')!;
+    expect(result.querySelector('.is-active')?.textContent).toBe('1 · 当前版本');
+    expect(result.querySelectorAll('.result-theirs')).toHaveLength(2);
+    await click('下一个待处理冲突', dialog);
+    expect(result.querySelector('.is-active')?.textContent).toBe('2 · 当前版本');
+    await click('冲突块 2 使用传入', dialog);
+    expect(result.querySelector('.result-accepted')?.textContent).toBe('2 · 已选传入');
+    expect(editor.value).toBe(conflictContent + 'keep\nincoming\nend\n');
+    expect(button('保存并标记已解决', dialog).disabled).toBe(true);
+    await click('冲突块 1 使用当前', dialog);
+    expect(editor.value).toBe('keep\nours\nend\nkeep\nincoming\nend\n');
+    expect(Array.from(result.querySelectorAll('.result-accepted'), row => row.getAttribute('data-line'))).toEqual(['1', '4']);
+    expect(result.querySelector('.result-ours')).toBeNull();
+    await click('撤销上一步', dialog);
+    expect(result.querySelector('.result-accepted')?.getAttribute('data-line')).toBe('8');
+    expect(result.querySelector('.is-active')?.textContent).toBe('1 · 当前版本');
+    expect(editor.value).toBe(conflictContent + 'keep\nincoming\nend\n');
+    await click('撤销上一步', dialog);
+    expect(result.querySelector('.result-accepted')).toBeNull();
+    expect(editor.value).toBe(working);
+    await click('上一个待处理冲突', dialog);
+    await click('冲突块 1 保留双方', dialog);
+    await click('冲突块 2 使用当前', dialog);
+    expect(git.resolveConflict).not.toHaveBeenCalled();
+    await click('保存并标记已解决', dialog);
+    expect(git.resolveConflict).toHaveBeenCalledWith(workspace.path, file.path, 'revision1', 'content', 'keep\nours\ntheirs\nend\nkeep\nlocal\nend\n');
+    expect(panel.querySelector('.has-conflict')).toBeNull();
+  });
+
+  it('差异为空仍可进入，手动编辑后不会用旧的撤销记录覆盖新内容', async () => {
+    vi.mocked(git.diff).mockResolvedValue('');
+    await openWorkspace({ conflicted: true, indexStatus: 'U', worktreeStatus: 'U' });
+    await click('解决冲突', host.querySelector('[data-eg-panel="diff"]')!);
+    const dialog = document.querySelector('[aria-label="解决文件冲突"]')!;
+    await click('冲突块 1 使用当前', dialog);
+    const editor = dialog.querySelector('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'manual');
+    await act(async () => editor.dispatchEvent(new Event('input', { bubbles: true })));
+    expect(dialog.querySelector('.result-accepted')).toBeNull();
+    expect(button('撤销上一步', dialog).disabled).toBe(true);
+    await click('保存并标记已解决', dialog);
+    expect(git.resolveConflict).toHaveBeenCalledWith(workspace.path, file.path, 'revision1', 'content', 'manual');
+  });
+
+  it('合并结果标出 diff3 共同祖先、空版本和手动编辑后残留的标记', async () => {
+    const working = 'start\r\n<<<<< HEAD\r\n||||| base\r\nbase\r\n=====\r\ntheirs\r\n>>>>> other';
+    vi.mocked(git.conflict).mockResolvedValue({ ...conflict, working, markerSize: 5 });
+    await openWorkspace({ conflicted: true, indexStatus: 'U', worktreeStatus: 'U' });
+    await click(`解决冲突 ${file.path}`);
+    const dialog = document.querySelector('[aria-label="解决文件冲突"]')!;
+    const editor = dialog.querySelector('textarea')!;
+    expect(dialog.querySelector('.result-base')?.getAttribute('data-line')).toBe('2');
+    expect(dialog.querySelector('.result-theirs')?.getAttribute('data-line')).toBe('4');
+    expect(dialog.querySelector('.result-end')?.getAttribute('data-line')).toBe('6');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'start\n<<<<< HEAD\nmanual\n=====\n');
+    await act(async () => editor.dispatchEvent(new Event('input', { bubbles: true })));
+    expect(dialog.querySelector('.result-base')).toBeNull();
+    expect(dialog.querySelectorAll('.result-unmatched')).toHaveLength(2);
+    expect(button('保存并标记已解决', dialog).disabled).toBe(true);
+  });
+
   it('冲突块保留相同行的普通底色，标出差异行和行内变更，保留双方时不改动原文', async () => {
     const ours = 'shared\r\n  log: 0,\r\nanchor\r\nend\r\n';
     const theirs = 'shared\r\n  log: 1,\r\nanchor\r\nextra\r\nend\r\n';

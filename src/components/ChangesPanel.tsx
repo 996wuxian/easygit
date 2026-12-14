@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { IconArrowUp, IconCheck, IconChevronRight, IconCircleCheck, IconCode, IconFileCode, IconFolderOpen, IconLink, IconLoader2, IconMinus, IconPlus, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconCheck, IconChevronRight, IconCircleCheck, IconFileCode, IconFolderOpen, IconGitMerge, IconLink, IconLoader2, IconMinus, IconPlus, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
 import type { GitFile, RepositorySnapshot } from '../services/git';
 import { project } from '../services/project';
 import type { RepositoryTask } from '../services/useRepository';
@@ -132,7 +132,7 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     const name = file.path.split('/').pop();
     const directory = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
     const change = isStaged ? file.indexStatus : file.worktreeStatus;
-    const status = file.conflicted ? '!' : file.untracked ? 'U' : change === 'A' || change === 'D' ? change : 'M';
+    const status = file.conflicted ? '冲突' : file.untracked ? 'U' : change === 'A' || change === 'D' ? change : 'M';
     const isSelected = selection.staged === isStaged && chosenPaths.has(file.path);
     const isPreview = !anchor.current && selected === file.path && (selectedStaged === undefined || selectedStaged === isStaged);
     return <div className={`file-row${isSelected || isPreview ? ' selected' : ''}`} key={`${file.path}-${isStaged}`}
@@ -148,10 +148,12 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
         title={`${file.path}\nCtrl 多选 · Shift 连选 · 右键更多操作`}>
         <IconFileCode size={17} className="file-icon" />
         <span className="file-label"><strong>{status === 'D' ? <del>{name}</del> : name}</strong><small>{directory || '仓库根目录'}</small></span>
-        <span className={`file-status ${status === 'U' ? 'new' : status === '!' ? 'conflict' : ''}`}>{status}</span>
+        <span className={`file-status ${status === 'U' ? 'new' : file.conflicted ? 'conflict' : ''}`}>{status}</span>
       </button>
       {!isStaged && <button className="file-action icon-button discard-file-action" title={file.conflicted ? '冲突文件暂时无法撤回' : '撤回更改'} aria-label={`撤回更改 ${file.path}`} disabled={busy || file.conflicted} onClick={() => onDiscard([file.path], 'file')}><IconTrash size={15} /></button>}
-      <button className="file-action icon-button" title={isStaged ? '取消暂存' : file.conflicted ? '打开冲突解决工具' : '暂存文件'} aria-label={`${isStaged ? '取消暂存' : file.conflicted ? '解决冲突' : '暂存'} ${file.path}`} disabled={busy} onClick={() => file.conflicted ? onResolveConflict(file.path) : isStaged ? onUnstage([file.path]) : onStage([file.path])}>{isStaged ? <IconMinus size={16} /> : file.conflicted ? <IconCode size={16} /> : <IconPlus size={16} />}</button>
+      {file.conflicted
+        ? <button className="text-button resolve-file-action" title="打开冲突解决工具" aria-label={`解决冲突 ${file.path}`} disabled={busy} onClick={() => onResolveConflict(file.path)}><IconGitMerge size={15} />解决</button>
+        : <button className="file-action icon-button" title={isStaged ? '取消暂存' : '暂存文件'} aria-label={`${isStaged ? '取消暂存' : '暂存'} ${file.path}`} disabled={busy} onClick={() => isStaged ? onUnstage([file.path]) : onStage([file.path])}>{isStaged ? <IconMinus size={16} /> : <IconPlus size={16} />}</button>}
     </div>;
   }
   return <div className="changes-content">

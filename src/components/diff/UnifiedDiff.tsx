@@ -3,6 +3,7 @@ import { IconArrowBackUp } from '@tabler/icons-react';
 import type { DiffBlock } from '../../services/git';
 import { changeHighlightClass, DiffNavigation, DiffText, useDiffNavigation, type ChangeRange, type TextMatch } from './DiffNavigation';
 import { getDiffBlocks } from './model';
+import { parseCombinedDiff } from './combinedDiff';
 import { blameAttributes, useLineBlame, type DiffBlame } from './LineBlame';
 import './large-diff.css';
 
@@ -124,24 +125,26 @@ const DiffChunk = memo(function DiffChunk({ rows, offset, query, current, curren
 export function UnifiedDiff({ diff, blame, onDiscardBlock, discardBlockDisabled = false, showFileHeaders = false, interactive = false }: { diff: string; blame?: DiffBlame; onDiscardBlock?: (block: DiffBlock) => void; discardBlockDisabled?: boolean; showFileHeaders?: boolean; interactive?: boolean }) {
   const view = useRef<HTMLDivElement>(null);
   const combined = isCombinedDiff(diff);
+  const conflicts = useMemo(() => combined ? parseCombinedDiff(diff) : null, [combined, diff]);
   const large = useMemo(() => !combined && exceedsLineLimit(diff), [combined, diff]);
   const [fullViewRequested, setFullViewRequested] = useState(false);
   const fullView = !large || fullViewRequested;
   const rows = useMemo(() => combined || !fullView ? [] : parseRows(diff, showFileHeaders), [combined, diff, showFileHeaders, fullView]);
-  const lines = useMemo(() => interactive ? combined || !fullView ? [diff] : rows.map(row => row.text) : [], [interactive, combined, fullView, diff, rows]);
-  const changes = useMemo(() => interactive ? rows.flatMap((row, index) => row.kind === 'line' && row.block ? [index] : []) : [], [interactive, rows]);
+  const lines = useMemo(() => interactive ? fullView ? (conflicts?.segments ?? rows).map(row => row.text) : [diff] : [], [interactive, conflicts, fullView, diff, rows]);
+  const changes = useMemo(() => interactive ? conflicts?.starts ?? rows.flatMap((row, index) => row.kind === 'line' && row.block ? [index] : []) : [], [interactive, conflicts, rows]);
   const navigation = useDiffNavigation(lines, changes, (line, start) => {
     const row = view.current?.querySelector<HTMLElement>(`[data-diff-row="${line}"]`);
     const target = start === undefined ? row : row?.querySelector<HTMLElement>(`[data-search-start="${start}"]`) ?? row;
     const viewport = view.current?.closest<HTMLElement>('.code-scroll');
     if (!target || !viewport) return;
     const bounds = target.getBoundingClientRect(); const visible = viewport.getBoundingClientRect();
-    viewport.scrollTop += bounds.top - visible.top - viewport.clientHeight / 3;
+    const toolbarHeight = conflicts ? view.current?.querySelector<HTMLElement>('.diff-navigation')?.offsetHeight ?? 0 : 0;
+    viewport.scrollTop += bounds.top - visible.top - Math.max(toolbarHeight, viewport.clientHeight / 3);
     if (bounds.left < visible.left || bounds.right > visible.right) viewport.scrollLeft += bounds.left - visible.left - viewport.clientWidth / 3;
   });
   const currentStart = changes[navigation.changeIndex];
   const currentChange = useMemo(() => {
-    if (currentStart === undefined) return undefined;
+    if (currentStart === undefined || conflicts) return undefined;
     const first = rows[currentStart];
     if (first.kind !== 'line' || first.changeNumber === null) return undefined;
     let end = currentStart + 1;
@@ -151,17 +154,26 @@ export function UnifiedDiff({ diff, blame, onDiscardBlock, discardBlockDisabled 
       end++;
     }
     return { start: currentStart, end };
-  }, [rows, currentStart]);
+  }, [rows, currentStart, conflicts]);
   const chunks = useMemo(() => {
     const groups: DiffRow[][] = [];
     for (let index = 0; index < rows.length; index += CHUNK_SIZE) groups.push(rows.slice(index, index + CHUNK_SIZE));
     return groups;
   }, [rows]);
-  const toolbar = interactive && <DiffNavigation navigation={navigation} />;
+  const toolbar = interactive && <DiffNavigation navigation={navigation} conflicts={combined} />;
   const lineBlame = (blame?.original || blame?.modified) && !diff.includes('\ndiff --git ') ? blame : undefined;
   const attribution = useLineBlame(lineBlame, diff);
   const raw = <DiffText text={diff} query={navigation.query} currentStart={navigation.current?.start} highlight={false} />;
-  if (combined) return <div ref={view} className="conflict-diff">{toolbar}<div className="conflict-diff-note">文件存在合并冲突。以下为原始差异，请在编辑器中解决冲突。</div><pre data-diff-row={0}>{raw}</pre></div>;
+  if (conflicts) return <div ref={view} className="conflict-diff">
+    {toolbar}
+    {!conflicts.starts.length && <div className="conflict-diff-note">未识别到完整的冲突标记，以下为原始合并差异。</div>}
+    <pre>{conflicts.segments.map(({ text, side, label }, index) =>
+      <span key={index} data-diff-row={index} data-label={label}
+        className={`conflict-segment${side ? ` conflict-${side}` : ''}${index === currentStart ? ' conflict-current' : ''}`}>
+        <DiffText text={text} query={navigation.query} currentStart={navigation.current?.line === index ? navigation.current.start : undefined} highlight={false} />
+      </span>
+    )}</pre>
+  </div>;
   if (!fullView) return <div ref={view} className={`large-diff${interactive ? ' diff-interactive-view' : ''}`}>{toolbar}
     <div className="large-diff-notice" role="status"><span>差异超过 10,000 行，当前显示完整原始文本。语法高亮{onDiscardBlock ? '和区块撤回' : ''}未启用。</span><button className="text-button" onClick={() => setFullViewRequested(true)}>加载完整视图</button><small>加载完整视图可能影响性能。</small></div>
     <pre className="large-diff-raw" data-diff-row={0} aria-label="完整差异文本">{raw}</pre>

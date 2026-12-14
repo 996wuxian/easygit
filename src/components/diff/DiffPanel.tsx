@@ -5,7 +5,7 @@ import { git, isDesktop, type DiffBlock, type FileBlame, type RepositorySnapshot
 import { ExpandedDiff } from './ExpandedDiff';
 import { isCombinedDiff, UnifiedDiff } from './UnifiedDiff';
 import { countDiffChanges } from './model';
-import type { DiffActions } from './DiffFileActions';
+import { DiffFileActions, type DiffActions } from './DiffFileActions';
 import { DiffFileNavigation } from './DiffNavigation';
 import { createBlameLookup } from './LineBlame';
 import { MediaDiff, MediaViewToolbar } from './MediaDiff';
@@ -108,6 +108,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
       </div>
       <div className="diff-tools">{!media && <>{!combined && <><span className="diff-add">+{added}</span><span className="diff-remove">−{removed}</span></>}<i /><button className={`icon-button ${wrap ? 'active' : ''}`} aria-label="切换代码自动换行" title="自动换行" onClick={() => setWrap(!wrap)}><IconTextWrap size={16} /></button><button className="icon-button" disabled={!diff} title="复制 diff" aria-label="复制 diff" onClick={() => { void navigator.clipboard.writeText(diff).then(() => notify('Diff 已复制')).catch(() => notify('无法访问剪贴板', true)); }}><IconCopy size={16} /></button></>}<button className="icon-button" aria-label={media ? '展开媒体预览' : '展开代码差异'} title={media ? '全屏媒体预览' : '全屏左右比对'} disabled={!selected} onClick={() => setExpanded(true)}><IconColumns2 size={16} /></button></div>
     </div>}
+    {selectedFile?.conflicted && !expanded && <DiffFileActions {...actions} file={selectedFile} staged={staged} />}
     {mediaSwitch && !expanded && <MediaViewToolbar {...mediaSwitch} />}
     {media ? !expanded && <MediaDiff media={media} /> : <div className={`code-scroll diff-code-scroll ${wrap ? 'wrap-code' : ''}`} aria-label="文件差异" aria-busy={loading}>
       {showLoading ? <div className="diff-empty"><IconLoader2 size={24} className="spin" /><span>正在读取差异…</span></div> : error && !hasResult ? <div className="diff-empty"><IconX size={24} /><span>{error}</span></div> : !selected || !diff ? <div className="diff-empty"><IconCode size={30} stroke={1.3} /><strong>{selected ? '没有差异' : '选择一个文件'}</strong><span>{selected ? '可切换到工作区或暂存区查看更改。' : '从左侧文件列表查看更改。'}</span></div> : <UnifiedDiff interactive key={requestKey} diff={diff} blame={blame} onDiscardBlock={discardBlock} discardBlockDisabled={actions.busy || Boolean(error)} />}
