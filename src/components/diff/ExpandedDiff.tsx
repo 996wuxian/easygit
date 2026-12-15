@@ -24,22 +24,25 @@ type CommitDiffState = {
   patchError?: string;
 };
 
-export function ExpandedDiff({ snapshot, selected, staged, blame, compactDiff, compactHasResult = Boolean(compactDiff), compactLoading, compactError, media, mediaSwitch, onStagedChange, onSelectFile, onClose, notify, ...actions }: DiffActions & {
+export function ExpandedDiff({ snapshot, selected, staged, blame, compactDiff, compactHasResult = Boolean(compactDiff), compactLoading, compactError, media, mediaSwitch, initialHistoryOpen = false, initialCommit = null, onStagedChange, onSelectFile, onClose, notify, ...actions }: DiffActions & {
   snapshot: RepositorySnapshot; selected: string; staged: boolean;
   blame?: DiffBlame;
   compactDiff: string; compactLoading: boolean; compactError: string;
   compactHasResult?: boolean;
   media?: MediaDiffState; mediaSwitch?: MediaViewSwitch;
+  initialHistoryOpen?: boolean;
+  initialCommit?: FileHistoryEntry | null;
   onStagedChange: (staged: boolean) => void; onSelectFile?: (path: string) => void;
   onClose: () => void; notify: (message: string, error?: boolean) => void;
 }) {
   const [mode, setMode] = useState<'split' | 'unified'>('split');
   const [wrap, setWrap] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [selectedHistory, setSelectedHistory] = useState<{ scope: string; entry: FileHistoryEntry } | null>(null);
+  const requestKey = JSON.stringify([snapshot.path, selected, staged]);
+  const [historyOpen, setHistoryOpen] = useState(initialHistoryOpen);
+  const [selectedHistory, setSelectedHistory] = useState<{ scope: string; entry: FileHistoryEntry } | null>(() =>
+    initialCommit ? { scope: requestKey, entry: initialCommit } : null);
   const [result, setResult] = useState<ComparisonState | null>(null);
   const [commitDiff, setCommitDiff] = useState<CommitDiffState | null>(null);
-  const requestKey = JSON.stringify([snapshot.path, selected, staged]);
   const activeCommit = selectedHistory?.scope === requestKey ? selectedHistory.entry : null;
   const viewingHistory = Boolean(activeCommit);
   const commitRequestKey = activeCommit

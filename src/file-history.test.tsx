@@ -232,6 +232,47 @@ describe('代码差异全屏弹窗文件历史', () => {
     expect(dialog.querySelector('.diff-history-sidebar')?.textContent).toContain('feat: 添加工具函数');
   });
 
+  it('代码差异面板放大弹窗中也显示文件历史按钮，可查看历史改动并双击进入左右比对', async () => {
+    await act(async () => root.render(<App onReady={ready} />));
+    await click('打开仓库 Alpha');
+    const panel = host.querySelector('[data-eg-panel="diff"]')!;
+    await click('最大化代码差异面板', panel);
+    expect(panel.classList.contains('eg-panel--maximized')).toBe(true);
+
+    const historyToggle = button('文件历史', panel);
+    expect(historyToggle.textContent).toContain('文件历史');
+    await act(async () => historyToggle.click());
+
+    const sidebar = panel.querySelector('.diff-history-sidebar')!;
+    expect(sidebar.textContent).toContain('refactor: 重命名并优化入口');
+
+    const commitRow = Array.from(sidebar.querySelectorAll('button')).find(node => node.textContent?.includes('refactor: 重命名并优化入口'))!;
+    await act(async () => commitRow.click());
+
+    expect(git.commitDiff).toHaveBeenCalledWith(workspace.path, historyEntries[0].hash, 'src/app.ts');
+    expect(panel.querySelector('.diff-history-banner')?.textContent).toContain('aaaaaaaa');
+    expect(panel.querySelector('.code-line.removed code')?.textContent).toBe('legacy line');
+    expect(panel.querySelector('.code-line.added code')?.textContent).toBe('renamed line 1');
+    expect(panel.querySelector('[aria-label="撤回变更块 1"]')).toBeNull();
+    expect(panel.querySelector('.diff-add')?.textContent).toBe('+2');
+    expect(panel.querySelector('.diff-remove')?.textContent).toBe('−1');
+
+    // 双击历史提交卡片直接打开全屏左右比对，并保留历史侧栏和当前提交
+    await act(async () => {
+      commitRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const fullscreen = document.querySelector('.diff-fullscreen-dialog')!;
+    expect(fullscreen.querySelector('.diff-history-sidebar')).not.toBeNull();
+    expect(fullscreen.querySelector('.diff-history-banner')?.textContent).toContain('aaaaaaaa');
+    expect(fullscreen.querySelector('.split-source-modified .source-line.added code')?.textContent).toBe('renamed line 1');
+
+    // 关闭全屏后，在放大弹窗中点击工作区可切回实时差异
+    await click('退出全屏差异', fullscreen);
+    await click('工作区', panel);
+    expect(panel.querySelector('.diff-history-banner')).toBeNull();
+    expect(panel.querySelector('.code-line.added code')?.textContent).toBe('current new');
+  });
+
   it('点击工作区或暂存区切回实时差异，无历史记录展示空态且失败支持重试', async () => {
     vi.mocked(git.fileHistory)
       .mockRejectedValueOnce(new Error('读取历史失败'))

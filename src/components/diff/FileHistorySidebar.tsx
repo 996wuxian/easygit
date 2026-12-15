@@ -131,27 +131,24 @@ function FileHistorySidebarBody({ repository, head, file, staged, currentStats, 
     <div className="diff-history-list" role="region" aria-label="文件历史提交列表" aria-busy={loading}>
       <div className="diff-history-group diff-history-group--current">
         <div className="diff-history-group-items">
-          <div className={`diff-history-row diff-history-row--current ${currentActive ? 'active' : ''}`}>
-            <span className="diff-history-rail" aria-hidden="true"><span className="diff-history-dot" /></span>
-            <button
-              type="button"
-              className={`diff-history-card ${currentActive ? 'active' : ''}`}
-              aria-current={currentActive ? 'true' : undefined}
-              onClick={() => onSelectCommit(null)}
-              onDoubleClick={() => onInspectFullSource?.(null)}
-            >
-              <span className="diff-history-card-top">
-                <span className="diff-history-current-tag">{staged ? '暂存区' : '工作区'}</span>
-                <span className="diff-history-author">当前未提交</span>
-              </span>
-              <strong className="diff-history-subject">当前更改</strong>
-              {currentStats && <span className="diff-history-card-bottom">
-                <span className="diff-history-status modified">实时</span>
-                <span className="diff-history-stat-add">+{currentStats.added}</span>
-                <span className="diff-history-stat-remove">-{currentStats.removed}</span>
-              </span>}
-            </button>
-          </div>
+          <button
+            type="button"
+            className={`diff-history-card diff-history-card--current ${currentActive ? 'active' : ''}`}
+            aria-current={currentActive ? 'true' : undefined}
+            onClick={() => onSelectCommit(null)}
+            onDoubleClick={() => onInspectFullSource?.(null)}
+          >
+            <span className="diff-history-card-top">
+              <span className="diff-history-current-tag">{staged ? '暂存区' : '工作区'}</span>
+              <span className="diff-history-author">当前未提交</span>
+            </span>
+            <strong className="diff-history-subject">当前更改</strong>
+            {currentStats && <span className="diff-history-card-bottom">
+              <span className="diff-history-status modified">实时</span>
+              <span className="diff-history-stat-add">+{currentStats.added}</span>
+              <span className="diff-history-stat-remove">-{currentStats.removed}</span>
+            </span>}
+          </button>
         </div>
       </div>
 
@@ -163,32 +160,30 @@ function FileHistorySidebarBody({ repository, head, file, staged, currentStats, 
             const badge = statusBadge(entry.status);
             const formatted = formatHistoryDate(entry.date);
             const pathNote = entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path !== file ? entry.path : null;
-            return <div className={`diff-history-row ${active ? 'active' : ''}`} data-status={entry.status.slice(0, 1)} key={entry.hash}>
-              <span className="diff-history-rail" aria-hidden="true"><span className="diff-history-dot" /></span>
-              <button
-                type="button"
-                className={`diff-history-card ${active ? 'active' : ''}`}
-                aria-current={active ? 'true' : undefined}
-                title={`${entry.subject}\n${entry.author} · ${formatted.full}\n${entry.hash}`}
-                onClick={() => onSelectCommit(entry)}
-                onDoubleClick={() => onInspectFullSource?.(entry)}
-              >
-                <span className="diff-history-card-top">
-                  {formatted.time && <time dateTime={entry.date}>{formatted.time}</time>}
-                  <span className="diff-history-author">{entry.author}</span>
-                  <code>{shortCommitHash(entry.hash)}</code>
-                </span>
-                <strong className="diff-history-subject">{entry.subject || '无提交说明'}</strong>
-                <span className="diff-history-card-bottom">
-                  <span className={`diff-history-status ${badge.kind}`}>{badge.label}</span>
-                  {entry.added !== null && entry.removed !== null ? <>
-                    <span className="diff-history-stat-add">+{entry.added}</span>
-                    <span className="diff-history-stat-remove">-{entry.removed}</span>
-                  </> : <span className="diff-history-binary">二进制</span>}
-                </span>
-                {pathNote && <span className="diff-history-card-path" title={pathNote}>{pathNote}</span>}
-              </button>
-            </div>;
+            return <button
+              key={entry.hash}
+              type="button"
+              className={`diff-history-card ${active ? 'active' : ''}`}
+              aria-current={active ? 'true' : undefined}
+              title={`${entry.subject}\n${entry.author} · ${formatted.full}\n${entry.hash}`}
+              onClick={() => onSelectCommit(entry)}
+              onDoubleClick={() => onInspectFullSource?.(entry)}
+            >
+              <span className="diff-history-card-top">
+                {formatted.time && <time dateTime={entry.date}>{formatted.time}</time>}
+                <span className="diff-history-author">{entry.author}</span>
+                <code>{shortCommitHash(entry.hash)}</code>
+              </span>
+              <strong className="diff-history-subject">{entry.subject || '无提交说明'}</strong>
+              <span className="diff-history-card-bottom">
+                <span className={`diff-history-status ${badge.kind}`}>{badge.label}</span>
+                {entry.added !== null && entry.removed !== null ? <>
+                  <span className="diff-history-stat-add">+{entry.added}</span>
+                  <span className="diff-history-stat-remove">-{entry.removed}</span>
+                </> : <span className="diff-history-binary">二进制</span>}
+              </span>
+              {pathNote && <span className="diff-history-card-path" title={pathNote}>{pathNote}</span>}
+            </button>;
           })}
         </div>
       </div>)}
