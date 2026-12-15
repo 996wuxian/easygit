@@ -78,7 +78,7 @@ pub(super) fn index_object(root: &Path, file: &str) -> Result<Option<GitVersionO
     Ok(None)
 }
 
-fn working_content(root: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn working_content(root: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
     let path = root.join(file);
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,

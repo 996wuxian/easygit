@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IconClipboard, IconCopy, IconFolderOpen, IconLink, IconTrash } from '@tabler/icons-react';
+import { IconClipboard, IconCopy, IconFolderOpen, IconHistory, IconLink, IconTrash } from '@tabler/icons-react';
 import { project } from '../../services/project';
 import { ContextMenu } from '../ContextMenu';
 import { Dialog } from '../Dialog';
@@ -8,6 +8,7 @@ import { useDocumentScope } from '../DocumentScope';
 
 type Entry = { path: string; directory: boolean; blocked?: boolean };
 export interface FileActionsProps {
+  onHistory?: (file: string) => void;
   busy?: boolean;
   notify?: (message: string, error?: boolean) => void;
   onDelete?: (file: string, directory: boolean) => Promise<boolean>;
@@ -59,6 +60,7 @@ export function useFileActions(repository: string, props: FileActionsProps, onRe
       {menu && <ContextMenu x={menu.x} y={menu.y} label="项目文件操作" onClose={() => setMenu(null)}>
         <div className="context-menu-heading">{menu.path}</div>
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'reveal'); }}><IconFolderOpen size={16} />打开文件所在位置</button>
+        {!menu.directory && !menu.blocked && props.onHistory && <button type="button" role="menuitem" onClick={() => { setMenu(null); props.onHistory?.(menu.path); }}><IconHistory size={16} />查看文件历史</button>}
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'relative'); }}><IconLink size={16} />复制路径</button>
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'absolute'); }}><IconLink size={16} />复制绝对路径</button>
         <button type="button" role="menuitem" onClick={() => { void execute(menu, 'copy'); }}><IconCopy size={16} />复制</button>

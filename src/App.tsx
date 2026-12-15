@@ -33,6 +33,7 @@ import { RemotesDialog } from './components/RemotesDialog';
 import { ToastStack } from './components/notifications/ToastStack';
 import { FileTree } from './components/files/FileTree';
 import { getProjectFileChanges, type ProjectFileTarget } from './components/files/fileChanges';
+import { FileHistory } from './components/files/FileHistory';
 import { FileEditorDialog } from './components/files/FileEditorDialog';
 import { useFileEditor } from './components/files/useFileEditor';
 import { useFileEditorWindow } from './components/files/useFileEditorWindow';
@@ -152,6 +153,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
   const [organization, setOrganization] = useState<WorkspaceOrganization>(loadWorkspaceOrganization);
   const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>('all');
   const [discardConfirmation, setDiscardConfirmation] = useState<{ files: string[]; untrackedFiles: string[]; scope: 'file' | 'all' | 'selection'; overlay: boolean } | null>(null);
+  const [historyFile, setHistoryFile] = useState<string | null>(null);
   const [conflictFile, setConflictFile] = useState<string | null>(null);
   const [blockDiscard, setBlockDiscard] = useState<{ file: string; block: DiffBlock } | null>(null);
   const closeModal = useCallback(() => { setModal(null); setQuery(''); }, []);
@@ -337,7 +339,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
     else if (!staged && !current.unstaged && current.staged) setStaged(true);
   }, [snapshot, selected]);
 
-  useEffect(() => { setMaximizedPanel(null); setProjectFileTarget(undefined); }, [snapshot.path]);
+  useEffect(() => { setMaximizedPanel(null); setProjectFileTarget(undefined); setHistoryFile(null); }, [snapshot.path]);
 
   const handleMaximizedChange = useCallback((id: PanelId | null) => {
     setMaximizedPanel(id);
@@ -373,7 +375,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
   const editorModalOpen = editorWindow.inline && editor.visible;
   useEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
-      if (editorModalOpen || removal || discardConfirmation || conflictFile || blockDiscard || busy && ['clone', 'init', 'remotes'].includes(modal ?? '')) {
+      if (editorModalOpen || historyFile || removal || discardConfirmation || conflictFile || blockDiscard || busy && ['clone', 'init', 'remotes'].includes(modal ?? '')) {
         if ((event.ctrlKey || event.metaKey) && ['k', 'o', 'r'].includes(event.key.toLowerCase())) event.preventDefault();
         return;
       }
@@ -384,7 +386,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
     };
     window.addEventListener('keydown', shortcuts);
     return () => window.removeEventListener('keydown', shortcuts);
-  }, [modal, busy, editorModalOpen, removal, discardConfirmation, conflictFile, blockDiscard, repo.refresh]);
+  }, [modal, busy, editorModalOpen, historyFile, removal, discardConfirmation, conflictFile, blockDiscard, repo.refresh]);
 
   const actions = useMemo(() => [
     { id: 'open', icon: IconFolderOpen, title: '打开本地仓库', detail: '输入 Git 项目目录', shortcut: 'Ctrl O', run: () => setModal('open') },
@@ -418,7 +420,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
   const pushTitle = !snapshot.remote ? '请先配置远程仓库' : !snapshot.head ? '请先创建提交' : snapshot.branch.startsWith('detached@') ? '游离 HEAD 状态无法推送' : snapshot.hasUpstream && !snapshot.ahead ? '没有待推送的提交' : snapshot.hasUpstream ? `推送当前分支（${snapshot.ahead} 个待推送提交）` : '首次推送并设置上游分支';
   const renderPanel = (id: PanelId) => {
     switch (id) {
-      case 'changes': return <ChangesPanelWithDraft key={snapshot.path} snapshot={snapshot} filter={changesQuery} onDraftError={handleDraftError} notify={notify} selected={selected} selectedStaged={staged} busy={busy} activeOperation={repo.activeOperation} generatingCommitMessage={generatingCommitMessage} onGenerateCommitMessage={() => { void generateStagedCommitMessage(); }} canPush={canPush} pushTitle={pushTitle} onPush={() => { void repo.push(); }} onSelect={(file, cached) => { setSelected(file); setStaged(cached); }} onStage={paths => { void repo.stage(paths); }} onUnstage={paths => { void repo.unstage(paths); }} onDiscard={(paths, scope) => requestDiscard(paths, scope)} onResolveConflict={setConflictFile} onCommit={repo.commit} />;
+      case 'changes': return <ChangesPanelWithDraft key={snapshot.path} snapshot={snapshot} filter={changesQuery} onDraftError={handleDraftError} notify={notify} selected={selected} selectedStaged={staged} busy={busy} activeOperation={repo.activeOperation} generatingCommitMessage={generatingCommitMessage} onGenerateCommitMessage={() => { void generateStagedCommitMessage(); }} canPush={canPush} pushTitle={pushTitle} onPush={() => { void repo.push(); }} onSelect={(file, cached) => { setSelected(file); setStaged(cached); }} onStage={paths => { void repo.stage(paths); }} onUnstage={paths => { void repo.unstage(paths); }} onDiscard={(paths, scope) => requestDiscard(paths, scope)} onHistory={setHistoryFile} onResolveConflict={setConflictFile} onCommit={repo.commit} />;
       case 'diff': return <DiffPanel headerManaged wrap={diffWrap} onWrapChange={setDiffWrap} expanded={diffExpanded} onExpandedChange={setDiffExpanded} onSummaryChange={updateDiffSummary} snapshot={snapshot} selected={selected} staged={staged} onStagedChange={setStaged} onSelectFile={setSelected} notify={notify} busy={busy} onStage={paths => { void repo.stage(paths); }} onUnstage={paths => { void repo.unstage(paths); }} onDiscard={(paths, scope) => requestDiscard(paths, scope, true)} onResolveConflict={setConflictFile} onDiscardBlock={requestBlockDiscard} />;
       case 'branches': return <BranchesPanel onBranchAction={repo.manageBranch} notify={repo.notify} searchQuery={branchQuery} snapshot={snapshot} busy={busy} mergeDisabled={mergeDisabled} onMergeRequest={requestBranchMerge} onCheckout={(name, remote) => { void repo.checkout(name, remote); }} />;
       case 'commits': return <CommitsPanel key={snapshot.path} headerManaged scope={commitScope} search={commitQuery} snapshot={snapshot} onSelect={commit => { setCommitDetailStatus(null); setSelectedCommit(commit); }} busy={busy} notify={notify} onCherryPick={(commit, head, branch) => repo.cherryPick(snapshot.path, commit.hash, head, branch)} onAction={async (commit, head, branch, action) => {
@@ -431,7 +433,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
       case 'stash': return <StashPanel key={snapshot.path} snapshot={snapshot} busy={busy} onSave={repo.saveStash} onAction={repo.actOnStash} />;
       case 'activity': return <ActivityPanel activities={repo.activities} />;
       case 'scripts': return <ScriptsPanel key={snapshot.path} snapshot={snapshot} notify={notify} onCountChange={updateScriptCount} />;
-      case 'files': return <FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} revealChanges={maximizedPanel === 'files'} showRootPaste={maximizedPanel === 'files'} changeTarget={fileChangeTarget} refreshKey={filesRefreshKey} revision={snapshot.revision} selected={editor.document?.file} onOpen={openFile} busy={busy} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />;
+      case 'files': return <FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} revealChanges={maximizedPanel === 'files'} showRootPaste={maximizedPanel === 'files'} changeTarget={fileChangeTarget} refreshKey={filesRefreshKey} revision={snapshot.revision} selected={editor.document?.file} onOpen={openFile} onHistory={setHistoryFile} busy={busy} onDelete={deleteProjectEntry} onPaste={pasteProjectEntries} notify={notify} />;
     }
   };
 
@@ -571,6 +573,9 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
 
     {removal && <RemoveWorkspaceDialog workspace={removal.workspace} busy={busy} onCancel={cancelRemoval} onConfirm={confirmRemoval} />}
     {discardConfirmation && (discardConfirmation.overlay ? createPortal(<DiscardChangesDialog {...discardConfirmation} busy={busy} onCancel={() => { if (!busy) setDiscardConfirmation(null); }} onConfirm={() => { void confirmDiscard(); }} />, document.body) : <DiscardChangesDialog {...discardConfirmation} busy={busy} onCancel={() => { if (!busy) setDiscardConfirmation(null); }} onConfirm={() => { void confirmDiscard(); }} />)}
+    {historyFile && hasRepository && createPortal(<Dialog title="文件历史" className="file-editor-dialog" onClose={() => setHistoryFile(null)}>
+      <FileHistory snapshot={snapshot} file={historyFile} />
+    </Dialog>, document.body)}
     {conflictFile && createPortal(<ConflictResolutionDialog key={`${snapshot.path}:${conflictFile}`} path={snapshot.path} file={conflictFile} operation={snapshot.operation} busy={busy} onResolve={repo.resolveConflict} onClose={() => setConflictFile(null)} />, document.body)}
     {blockDiscard && createPortal(<DiscardBlockDialog {...blockDiscard} untracked={Boolean(snapshot.files.find(file => file.path === blockDiscard.file)?.untracked)} busy={busy} onCancel={() => { if (!busy) setBlockDiscard(null); }} onConfirm={() => { void confirmBlockDiscard(); }} />, document.body)}
     {repo.notices.length > 0 && createPortal(<ToastStack notices={repo.notices} onDismiss={repo.dismissNotice} />, document.body)}

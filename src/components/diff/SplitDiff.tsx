@@ -17,13 +17,14 @@ const SourceRow = memo(function SourceRow({ line, row, query, currentStart, curr
   </div>;
 });
 
-export function SplitDiff({ comparison, blame, originalLabel, modifiedLabel, originalPath, modifiedPath, onDiscardBlock, discardBlockDisabled, interactive = false }: {
+export function SplitDiff({ comparison, blame, originalLabel, modifiedLabel, originalPath, modifiedPath, onDiscardBlock, discardBlockDisabled, interactive = false, startAtFirstChange = false }: {
   comparison: FileComparison;
   blame?: DiffBlame;
   originalLabel: string; modifiedLabel: string; originalPath: string; modifiedPath: string;
   onDiscardBlock?: (block: DiffBlock) => void;
   discardBlockDisabled?: boolean;
   interactive?: boolean;
+  startAtFirstChange?: boolean;
 }) {
   const view = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => buildComparisonRows(comparison), [comparison.diff, comparison.unchanged]);
@@ -89,7 +90,8 @@ export function SplitDiff({ comparison, blame, originalLabel, modifiedLabel, ori
   const jumpToRow = useCallback((row: number) => {
     const original = originalRef.current;
     if (!original) return;
-    const top = Math.max(0, Math.min(row * ROW_HEIGHT - viewport.height / 3, Math.max(0, rows.length * ROW_HEIGHT - viewport.height)));
+    const height = original.clientHeight || viewport.height;
+    const top = Math.max(0, Math.min(row * ROW_HEIGHT - height / 3, Math.max(0, rows.length * ROW_HEIGHT - height)));
     original.scrollTop = top;
     if (modifiedRef.current) modifiedRef.current.scrollTop = top;
     scrollTopRef.current = top;
@@ -108,7 +110,7 @@ export function SplitDiff({ comparison, blame, originalLabel, modifiedLabel, ori
         if (bounds.left < visible.left || bounds.right > visible.right) viewport.scrollLeft += bounds.left - visible.left - viewport.clientWidth / 3;
       }
     });
-  });
+  }, startAtFirstChange);
   const jumpToChange = useCallback((change: ComparisonChange) => {
     jumpToRow(change.start);
     originalRef.current?.focus({ preventScroll: true });

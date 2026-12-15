@@ -1,7 +1,9 @@
-import { IconDeviceFloppy, IconFileCode, IconPhoto, IconRefresh, IconX } from '@tabler/icons-react';
+import { useState } from 'react';
+import { IconDeviceFloppy, IconHistory, IconFileCode, IconPhoto, IconRefresh, IconX } from '@tabler/icons-react';
 import type { RepositorySnapshot } from '../../services/git';
 import type { FilePosition, ProjectLineEnding } from '../../services/project';
 import { Dialog } from '../Dialog';
+import { FileHistory } from './FileHistory';
 import { FileTree } from './FileTree';
 import { FileContent } from './FileContent';
 import { imageSizeLabel } from './imagePreview';
@@ -17,6 +19,7 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
   editor: FileEditor; snapshot: RepositorySnapshot; busy: boolean; refreshKey: string; standalone?: boolean;
   onOpen: (file: string, position?: FilePosition) => void; onResolveConflict: (file: string) => void;
 } & FileActionsProps) {
+  const [historyFile, setHistoryFile] = useState<string | null>(null);
   const doc = editor.document;
   const image = doc?.original.image;
   const readOnlyDoc = Boolean(doc?.original.readOnly);
@@ -34,10 +37,13 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
       </li>)}
     </ul>
   </section>;
-  const layout = <div className="file-editor-layout">
-        <aside className="file-editor-sidebar"><FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} refreshKey={refreshKey} revision={snapshot.revision} selected={doc?.file} onOpen={onOpen} busy={busy} onDelete={onDelete} onPaste={onPaste} notify={notify} belowSearch={openFiles} /></aside>
+  const layout = <>
+    {historyFile && <FileHistory snapshot={snapshot} file={historyFile} onBack={() => setHistoryFile(null)}
+      dirty={editor.documents.some(item => item.file === historyFile && isFileDirty(item))} />}
+    <div className="file-editor-layout" hidden={!!historyFile} style={historyFile ? { display: 'none' } : undefined}>
+        <aside className="file-editor-sidebar"><FileTree key={snapshot.path} repository={snapshot.path} files={snapshot.files} refreshKey={refreshKey} revision={snapshot.revision} selected={doc?.file} onOpen={onOpen} onHistory={setHistoryFile} busy={busy} onDelete={onDelete} onPaste={onPaste} notify={notify} belowSearch={openFiles} /></aside>
         <section className="file-editor-main" aria-label="文件内容">
-          <div className="file-editor-toolbar">{image ? <IconPhoto size={17} /> : <IconFileCode size={17} />}<span className="editor-file-path" title={doc?.file}>{doc?.file ?? '读取文件'}</span>{editor.dirty && <span className="editor-dirty">未保存</span>}<button className="text-button" disabled={editor.saving || editor.loading || !doc} onClick={editor.reload} title="重新读取磁盘内容"><IconRefresh size={15} />重新读取</button>{editable && <button className="primary-button" disabled={!canSave} onClick={() => { void editor.save(); }}><IconDeviceFloppy size={16} />{editor.saving ? '正在保存' : '保存'}<kbd>Ctrl S</kbd></button>}</div>
+          <div className="file-editor-toolbar">{image ? <IconPhoto size={17} /> : <IconFileCode size={17} />}<span className="editor-file-path" title={doc?.file}>{doc?.file ?? '读取文件'}</span>{editor.dirty && <span className="editor-dirty">未保存</span>}<button className="text-button" disabled={editor.saving || editor.loading || !doc} onClick={() => doc && setHistoryFile(doc.file)} title="查看文件历史"><IconHistory size={15} />文件历史</button><button className="text-button" disabled={editor.saving || editor.loading || !doc} onClick={editor.reload} title="重新读取磁盘内容"><IconRefresh size={15} />重新读取</button>{editable && <button className="primary-button" disabled={!canSave} onClick={() => { void editor.save(); }}><IconDeviceFloppy size={16} />{editor.saving ? '正在保存' : '保存'}<kbd>Ctrl S</kbd></button>}</div>
           {editor.external && <div className="editor-notice" role="alert">磁盘文件已变化，草稿已保留。请复制需要的内容后重新读取，再核对修改。</div>}
           {editor.error && <div className="editor-notice error-color" role="alert">{editor.error}</div>}
           {conflicted && <div className="editor-notice">此文件存在合并冲突。<button className="text-button" onClick={() => onResolveConflict(doc!.file)}>打开冲突解决工具</button></div>}
@@ -47,7 +53,7 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
           {editor.documents.map(item => {
             const active = item.key === doc?.key;
             return <div key={item.key} className="file-editor-document" hidden={!active}>
-              <FileContent doc={item} blameHead={active && !editor.confirming && !editor.loading ? snapshot.head : undefined} readOnly={!active || editor.saving || busy || conflicted || Boolean(item.original.readOnly)}
+              <FileContent doc={item} blameHead={active && !historyFile && !editor.confirming && !editor.loading ? snapshot.head : undefined} readOnly={!active || editor.saving || busy || conflicted || Boolean(item.original.readOnly)}
                 onChange={draft => editor.change(draft, item.key)} onSave={() => { if (active && canSave) void editor.save(); }}
                 onFollow={reference => { void editor.openRelated(reference, item.key, onOpen); }} notify={notify} />
             </div>;
@@ -56,11 +62,11 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
             {doc?.original.content && !image && <span>悬停或点击行号查看作者</span>}
             {doc && /\.(vue|html?|[cm]?[jt]s|[jt]sx)$/i.test(doc.file) && doc.original.content !== null && <span>Ctrl + 单击跳转文件引用</span>}<span>{editor.dirty ? '修改尚未写入磁盘' : image && doc?.original.content === null ? (doc.original.reason ?? '图片仅供预览') : readOnlyDoc && doc?.original.content !== null ? '仅供只读查看，请使用外部编辑器修改' : '保存后可在工作区查看差异并暂存'}</span></footer>
         </section>
-  </div>;
+  </div></>;
   return <>
     {standalone
       ? <main className="file-editor-window" aria-label="项目文件编辑器" inert={editor.confirming}>{layout}</main>
-      : <Dialog title="项目文件编辑器" className="file-editor-dialog" onClose={() => { void editor.close(); }}>{layout}</Dialog>}
+      : <Dialog title="项目文件编辑器" className="file-editor-dialog" onClose={() => { if (historyFile) setHistoryFile(null); else void editor.close(); }}>{layout}</Dialog>}
     {editor.confirming && <Dialog title="文件尚未保存" onClose={() => { void editor.decide('cancel'); }}>
       <p className="dialog-description"><code>{doc?.file}</code> 有未保存的修改，如何处理？</p>
       {editor.error && <p className="error-color" role="alert">{editor.error}</p>}

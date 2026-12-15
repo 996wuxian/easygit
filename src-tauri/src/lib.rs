@@ -527,6 +527,31 @@ async fn act_on_operation(
     blocking(move || git::act_on_operation(&path, request)).await
 }
 #[tauri::command]
+async fn read_file_history(
+    path: String,
+    file: String,
+    limit: usize,
+) -> Result<git::file_history::Page, String> {
+    blocking(move || git::file_history::history(&path, &file, limit)).await
+}
+#[tauri::command]
+async fn read_file_history_comparison(
+    path: String,
+    base: Option<String>,
+    target: Option<String>,
+    working_file: Option<String>,
+) -> Result<git::FileComparison, String> {
+    blocking(move || {
+        git::file_history::compare(
+            &path,
+            base.as_deref(),
+            target.as_deref(),
+            working_file.as_deref(),
+        )
+    })
+    .await
+}
+#[tauri::command]
 async fn read_history_page(
     path: String,
     query: git::HistoryQuery,
@@ -602,6 +627,8 @@ pub fn run() {
             read_stash_diff,
             act_on_operation,
             read_history_page,
+            read_file_history,
+            read_file_history_comparison,
             read_commit_diff,
             compare_branches,
             compare_commits,

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { IconArrowUp, IconCheck, IconChevronRight, IconCircleCheck, IconFileCode, IconFolderOpen, IconGitMerge, IconLink, IconLoader2, IconMinus, IconPlus, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconCheck, IconChevronRight, IconCircleCheck, IconFileCode, IconFolderOpen, IconGitMerge, IconHistory, IconLink, IconLoader2, IconMinus, IconPlus, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
 import type { GitFile, RepositorySnapshot } from '../services/git';
 import { project } from '../services/project';
 import type { RepositoryTask } from '../services/useRepository';
@@ -7,6 +7,7 @@ import { ContextMenu } from './ContextMenu';
 import './panels.css';
 
 interface ChangesProps {
+  onHistory?: (file: string) => void;
   message: string; onMessageChange: (message: string) => void;
   snapshot: RepositorySnapshot; selected: string | null; selectedStaged?: boolean;
   filter?: string;
@@ -24,7 +25,7 @@ const COMPACT_TEXTAREA_HEIGHT = 36;
 const EXPANDED_TEXTAREA_HEIGHT = 78;
 const MAX_TEXTAREA_HEIGHT = 148;
 
-export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onResolveConflict, onCommit, canPush, pushTitle, onPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation, notify }: ChangesProps) {
+export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onHistory, onResolveConflict, onCommit, canPush, pushTitle, onPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation, notify }: ChangesProps) {
   const [collapsedGroups, setCollapsedGroups] = useState({ pending: false, staged: false });
   const [selection, setSelection] = useState<{ staged: boolean; paths: string[] }>({ staged: false, paths: [] });
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
@@ -191,6 +192,7 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     {menu && <ContextMenu x={menu.x} y={menu.y} label="变更文件操作" onClose={() => setMenu(null)}>
       <div className="context-menu-heading">{menu.path}</div>
       <button type="button" role="menuitem" onClick={() => { void executeMenuAction(menu.path, 'reveal'); }}><IconFolderOpen size={16} />打开文件所在位置</button>
+      {onHistory && <button type="button" role="menuitem" onClick={() => { setMenu(null); onHistory(menu.path); }}><IconHistory size={16} />查看文件历史</button>}
       <button type="button" role="menuitem" onClick={() => { void executeMenuAction(menu.path, 'absolute'); }}><IconLink size={16} />复制文件绝对路径</button>
       <button type="button" role="menuitem" onClick={() => { void executeMenuAction(menu.path, 'relative'); }}><IconLink size={16} />复制文件路径</button>
     </ContextMenu>}

@@ -30,6 +30,7 @@ pub use commit_actions::{act_on_commit, CommitAction};
 pub use conflicts::{read_conflict, resolve_conflict, ConflictFile, ConflictResolution};
 #[cfg(test)]
 mod checkout_tests;
+pub mod file_history;
 mod history;
 mod media_diff;
 pub use media_diff::read_file_media;

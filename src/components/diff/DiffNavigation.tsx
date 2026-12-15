@@ -35,7 +35,7 @@ export function findTextMatches(lines: readonly string[], query: string): TextMa
   return matches;
 }
 
-export function useDiffNavigation(lines: readonly string[], changes: readonly number[], onJump: (line: number, start?: number) => void) {
+export function useDiffNavigation(lines: readonly string[], changes: readonly number[], onJump: (line: number, start?: number) => void, startAtFirstChange = false) {
   const [query, setQuery] = useState('');
   const [matchIndex, setMatchIndex] = useState(-1);
   const [changeIndex, setChangeIndex] = useState(-1);
@@ -46,7 +46,12 @@ export function useDiffNavigation(lines: readonly string[], changes: readonly nu
     setMatchIndex(matches.length ? 0 : -1);
     if (matches.length) jumpRef.current(matches[0].line, matches[0].start);
   }, [matches]);
-  useEffect(() => setChangeIndex(-1), [changes]);
+  useEffect(() => {
+    if (startAtFirstChange && changes.length) {
+      setChangeIndex(0);
+      jumpRef.current(changes[0]);
+    } else setChangeIndex(-1);
+  }, [changes, startAtFirstChange]);
   const moveMatch = (direction: number) => {
     if (!matches.length) return;
     const next = (matchIndex + direction + matches.length) % matches.length;

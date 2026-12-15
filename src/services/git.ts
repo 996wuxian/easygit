@@ -27,6 +27,11 @@ export type OperationAction = 'continue' | 'abort' | 'skip';
 export interface OperationRequest { operation: string; token: string; revision: string; head: string | null; branch: string; action: OperationAction }
 export interface HistoryQuery { reference: BranchReference | null; query: string; offset: number; expectedKey: string | null }
 export interface HistoryPage { commits: GitCommit[]; nextOffset: number | null; key: string }
+export interface FileHistoryEntry {
+  hash: string; author: string; date: string; subject: string; path: string; oldPath: string | null;
+  status: string; before: string | null; after: string | null; added: number | null; removed: number | null;
+}
+export interface FileHistoryPage { entries: FileHistoryEntry[]; more: boolean }
 export interface RevisionFile { path: string; oldPath: string | null; status: string }
 export interface RevisionComparison { base: string; target: string; files: RevisionFile[] }
 export interface RepositorySnapshot {
@@ -141,6 +146,10 @@ export const git = {
   commitFiles: (path: string, commit: string) => invokeCommand<string[]>('read_commit_files', { path, commit }),
   commitDiff: (path: string, commit: string, file: string) => invokeCommand<string>('read_commit_diff', { path, commit, file }),
   history: (path: string, query: HistoryQuery) => invokeCommand<HistoryPage>('read_history_page', { path, query }),
+  fileHistory: (path: string, file: string, limit: number) =>
+    invokeCommand<FileHistoryPage>('read_file_history', { path, file, limit }),
+  fileHistoryComparison: (path: string, base: string | null, target: string | null, workingFile: string | null) =>
+    invokeCommand<FileComparison>('read_file_history_comparison', { path, base, target, workingFile }),
   compareBranches: (path: string, base: BranchReference, target: BranchReference) => invokeCommand<RevisionComparison>('compare_branches', { path, base: base.name, baseRemote: base.remote, target: target.name, targetRemote: target.remote }),
   comparisonDiff: (path: string, base: string, target: string, file: string) => invokeCommand<string>('read_comparison_diff', { path, base, target, file }),
   compareCommits: (path: string, base: string, target: string) => invokeCommand<RevisionComparison>('compare_commits', { path, base, target }),
