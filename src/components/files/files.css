@@ -100,6 +100,7 @@
 .project-code-editor .cm-editor { height: 100%; background: var(--bg-card); color: var(--text); font-size: 14px; }
 .project-code-editor .cm-scroller { overflow: auto; font-family: var(--mono); line-height: 1.75; }
 .project-code-editor .cm-gutters { background: var(--bg-soft); color: var(--text-muted); border-color: var(--border); }
+.project-code-editor .cm-lineNumbers .cm-gutterElement:hover { cursor: help; color: var(--primary); background: var(--primary-soft); }
 /* CodeMirror draws the selection behind the text, so the active line must stay translucent. */
 .project-code-editor .cm-activeLine { background: color-mix(in srgb, var(--primary) 8%, transparent); }
 .project-code-editor .cm-activeLineGutter { background: var(--primary-soft); }

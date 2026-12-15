@@ -200,23 +200,42 @@ async fn read_diff(path: String, file: String, staged: bool) -> Result<String, S
     blocking(move || git::read_diff(&path, &file, staged)).await
 }
 
+// The editor may be open alongside the diff panel. Each cancels only its own reads.
+#[derive(Default)]
+struct BlameRequests {
+    diff: git::BlameState,
+    editor: git::BlameState,
+}
+
+impl BlameRequests {
+    fn channel(&self, editor: Option<bool>) -> git::BlameState {
+        if editor.unwrap_or(false) {
+            self.editor.clone()
+        } else {
+            self.diff.clone()
+        }
+    }
+}
+
 #[tauri::command]
 async fn read_file_blame(
-    state: tauri::State<'_, git::BlameState>,
+    state: tauri::State<'_, BlameRequests>,
     path: String,
     file: String,
     staged: bool,
+    editor: Option<bool>,
 ) -> Result<git::FileBlame, String> {
-    let blame_state = state.inner().clone();
+    let blame_state = state.channel(editor);
     blocking(move || git::read_file_blame_managed(&blame_state, &path, &file, staged)).await
 }
 
 #[tauri::command]
 async fn cancel_file_blame(
-    state: tauri::State<'_, git::BlameState>,
+    state: tauri::State<'_, BlameRequests>,
     path: String,
+    editor: Option<bool>,
 ) -> Result<(), String> {
-    let blame_state = state.inner().clone();
+    let blame_state = state.channel(editor);
     blocking(move || {
         blame_state.cancel(&path);
         Ok(())
@@ -561,7 +580,7 @@ pub fn run() {
         .manage(updates::UpdateState::default())
         .manage(git::FileSearchState::default())
         .manage(git::CloneState::default())
-        .manage(git::BlameState::default())
+        .manage(BlameRequests::default())
         .setup(|app| {
             tray::setup(app)?;
             file_editor_window::setup(app)?;

@@ -6,8 +6,70 @@ import { activateHover, EditorView } from '@codemirror/view';
 import { Window as TestWindow } from 'happy-dom';
 import { expect, it, vi } from 'vitest';
 import { project } from '../../services/project';
+import { git, type FileBlame } from '../../services/git';
 import { DocumentScope } from '../DocumentScope';
 import CodeEditor from './CodeEditor';
+
+it('独立窗口按需查询行作者，草稿插行、切换文件和过期响应不会串行', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const popup = new TestWindow();
+  const doc = popup.document as unknown as Document;
+  const original = { content: 'one\ntwo\nlocal', bom: true, lineEnding: 'crlf' as const, revision: 'rev', reason: null };
+  const commit = { author: '陈晨', time: Math.floor(Date.now() / 1000) - 3900, hash: '0123456789abcdef', summary: '修正预览' };
+  const data: FileBlame = { original: null, modified: {
+    source: '\uFEFF' + original.content, localTime: null,
+    ranges: [{ start: 1, count: 2, commit }, { start: 3, count: 1, commit: null }],
+  } };
+  let finish!: (value: FileBlame) => void;
+  const slow = new Promise<FileBlame>(resolve => { finish = resolve; });
+  const blame = vi.spyOn(git, 'blame').mockResolvedValue(data);
+  const render = (file: string, readOnly = false) => act(async () => root.render(createPortal(
+    <CodeEditor key={file} repository="X:/QA" file={file} content={original.content} original={original} blameHead="abc"
+      readOnly={readOnly} onChange={vi.fn()} onSave={vi.fn()} onFollow={vi.fn()} />, doc.body)));
+  const clickLine = (number: number) => act(async () => {
+    const gutter = Array.from(doc.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement')).find(node => node.textContent === String(number))!;
+    gutter.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  const tip = () => doc.querySelector('.diff-line-blame');
+  try {
+    await render('a.txt');
+    expect(blame).not.toHaveBeenCalled();
+    await clickLine(1);
+    expect(blame).toHaveBeenCalledWith('X:/QA', 'a.txt', false, 'editor');
+    expect(document.querySelector('.diff-line-blame')).toBeNull();
+    expect(tip()?.textContent).toContain('陈晨1小时前');
+    expect(tip()?.textContent).toContain('01234567修正预览');
+    await clickLine(3);
+    expect(tip()?.textContent).toContain('未提交的更改');
+    const view = EditorView.findFromDOM(doc.querySelector('.cm-editor')!)!;
+    await act(async () => view.dispatch({ changes: { from: 0, insert: 'one\n' } }));
+    expect(tip()).toBeNull();
+    await clickLine(1);
+    expect(tip()?.textContent).toContain('未保存的更改');
+    await clickLine(2);
+    expect(tip()?.textContent).toContain('陈晨');
+    expect(blame).toHaveBeenCalledTimes(1);
+    await act(async () => view.scrollDOM.dispatchEvent(new Event('scroll')));
+    expect(tip()).toBeNull();
+    blame.mockReturnValueOnce(slow);
+    await render('b.txt');
+    await clickLine(1);
+    expect(tip()?.textContent).toContain('正在读取');
+    await render('c.txt', true);
+    blame.mockResolvedValueOnce({ original: null, modified: { ...data.modified!, source: 'one\nother' } });
+    await clickLine(1);
+    await act(async () => finish(data));
+    expect(tip()?.textContent).toContain('内容不一致');
+    expect(tip()?.textContent).not.toContain('陈晨');
+  } finally {
+    await act(async () => root.unmount());
+    await popup.happyDOM.close();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('从 Vue 编辑器跳转 import，悬停预览图片并从右键菜单定位文件', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

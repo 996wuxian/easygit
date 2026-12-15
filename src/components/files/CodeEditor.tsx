@@ -11,6 +11,7 @@ import { ContextMenu } from '../ContextMenu';
 import { editorReferences, referenceAtMouse, revealImageReference, type ImageReferenceMenu } from './editorReferences';
 import type { FileReference } from './referencePaths';
 import type { EditorDocument } from './useFileEditor';
+import { useEditorBlame } from './useEditorBlame';
 
 const highlighting = HighlightStyle.define([
   { tag: tags.keyword, class: 'editor-token-keyword' },
@@ -40,12 +41,14 @@ async function language(file: string, references: Extension, follow: (files: str
   }
 }
 
-export default function CodeEditor({ repository, file, content, readOnly, target, onChange, onSave, onFollow, notify }: {
+export default function CodeEditor({ repository, file, content, readOnly, target, onChange, onSave, onFollow, notify, original, blameHead, external }: {
+  original?: EditorDocument['original']; blameHead?: string | null; external?: boolean;
   repository: string; file: string; content: string; readOnly: boolean; onChange: (value: string) => void; onSave: () => void;
   target?: EditorDocument['target']; onFollow: (reference: FileReference) => void; notify?: (message: string, error?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const blame = useEditorBlame(view, repository, file, original, blameHead, external);
   const [imageMenu, setImageMenu] = useState<ImageReferenceMenu | null>(null);
   const callbacks = useRef({ onChange, onSave, onFollow });
   callbacks.current = { onChange, onSave, onFollow };
@@ -63,7 +66,11 @@ export default function CodeEditor({ repository, file, content, readOnly, target
       EditorView.contentAttributes.of({ 'aria-label': `编辑文件 ${file}`, spellcheck: 'false' }),
       keymap.of([{ key: 'Mod-s', run: () => { callbacks.current.onSave(); return true; } }, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
       editable.current.of(EditorState.readOnly.of(readOnly)), mode.of([]),
-      EditorView.updateListener.of(update => { if (update.docChanged) callbacks.current.onChange(update.state.doc.toString()); }),
+      EditorView.updateListener.of(update => {
+        if (!update.docChanged) return;
+        blame.recordChange(update);
+        callbacks.current.onChange(update.state.doc.toString());
+      }),
     ] }) });
     view.current = editor;
     let disposed = false;
@@ -87,13 +94,14 @@ export default function CodeEditor({ repository, file, content, readOnly, target
     editor.focus();
   }, [target]);
   return <>
-    <div ref={host} className="project-code-editor" onContextMenu={event => {
+    <div ref={host} className="project-code-editor" {...blame.events} onContextMenu={event => {
       if (!view.current) return;
       const files = referenceAtMouse(view.current, file, event)?.imageFiles;
       if (!files) return;
       event.preventDefault();
       setImageMenu({ files, x: event.clientX, y: event.clientY });
     }} />
+    {blame.tooltip}
     {imageMenu && <ContextMenu compact x={imageMenu.x} y={imageMenu.y} label="图片引用操作" onClose={() => setImageMenu(null)}>
       <button type="button" role="menuitem" onClick={() => {
         setImageMenu(null);

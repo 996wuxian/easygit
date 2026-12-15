@@ -109,8 +109,8 @@ export const git = {
   pickDirectory: (defaultPath: string) => invokeCommand<string | null>('pick_repository_directory', { defaultPath: defaultPath.trim() || null }),
   openDirectory: (path: string) => invokeCommand<void>('open_repository_directory', { path }),
   diff: (path: string, file: string, staged: boolean) => invokeCommand<string>('read_diff', { path, file, staged }),
-  blame: (path: string, file: string, staged: boolean) => invokeCommand<FileBlame>('read_file_blame', { path, file, staged }),
-  cancelBlame: (path: string) => invokeCommand<void>('cancel_file_blame', { path }),
+  blame: (path: string, file: string, staged: boolean, source: 'diff' | 'editor' = 'diff') => invokeCommand<FileBlame>('read_file_blame', { path, file, staged, editor: source === 'editor' }),
+  cancelBlame: (path: string, source: 'diff' | 'editor' = 'diff') => invokeCommand<void>('cancel_file_blame', { path, editor: source === 'editor' }),
   comparison: (path: string, file: string, staged: boolean) => invokeCommand<FileComparison>('read_file_comparison', { path, file, staged }),
   fileMedia: async (path: string, file: string, staged: boolean, original: boolean): Promise<ArrayBuffer> => {
     const bytes = await invokeCommand<ArrayBuffer | number[]>('read_file_media', { path, file, staged, original });

@@ -470,6 +470,20 @@ mod tests {
     }
 
     #[test]
+    fn editor_and_diff_cancel_only_their_own_reads() {
+        let channels = crate::BlameRequests::default();
+        let root = PathBuf::from("X:/repo");
+        let diff = channels.channel(None).start(root.clone());
+        let editor = channels.channel(Some(true)).start(root.clone());
+        let _next = channels.channel(Some(true)).start(root.clone());
+        assert!(editor.cancelled.load(Ordering::Relaxed));
+        assert!(!diff.cancelled.load(Ordering::Relaxed));
+        let _refresh = channels.channel(Some(false)).start(root);
+        assert!(diff.cancelled.load(Ordering::Relaxed));
+        assert!(!_next.cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn newer_blame_request_cancels_previous_guard() {
         let state = BlameState::default();
         let root = PathBuf::from("X:/repo");
