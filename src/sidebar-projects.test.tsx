@@ -137,7 +137,7 @@ describe('顶部横向项目列表', () => {
     expect(button('向左滚动仓库列表').disabled).toBe(false);
   });
 
-  it('选中超出可视区域的项目时自动将其完整滚入可视区域', async () => {
+  async function renderScrollableProjects() {
     await render();
     const scroller = repoBar().querySelector<HTMLDivElement>('.repository-list-scroll')!;
     Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 300 });
@@ -148,6 +148,130 @@ describe('顶部横向项目列表', () => {
       Object.defineProperty(entry, 'offsetLeft', { configurable: true, value: index * 120 });
       Object.defineProperty(entry, 'offsetWidth', { configurable: true, value: 112 });
     });
+    return { scroller, entries };
+  }
+
+  async function scrollToProjectSix(scroller: HTMLDivElement) {
+    await act(async () => {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 560, cancelable: true }));
+    });
+    expect(scroller.scrollLeft).toBe(560);
+  }
+
+  async function chooseGroupAction(entry: HTMLElement, action: string) {
+    await act(async () => entry.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await act(async () => button(action, document.querySelector('[role="menu"]')!).click());
+  }
+
+  const projectSearch = () => repoBar().querySelector<HTMLInputElement>('input[aria-label="搜索全部项目"]')!;
+  const projectOptions = () => Array.from(repoBar().querySelectorAll<HTMLElement>('.project-picker [role="gridcell"]'));
+  async function searchProjects(value: string) {
+    const input = projectSearch();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  async function pressSearchKey(key: string, isComposing = false) {
+    await act(async () => projectSearch().dispatchEvent(new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true })));
+  }
+
+  it('展开 21 个项目，支持按名称、路径搜索及键盘选择，输入法确认不误切换', async () => {
+    const extra = Array.from({ length: 12 }, (_, index) => ({ name: 'Client ' + index, path: 'D:\\Work\\client-' + index }));
+    localStorage.setItem('esaygit.recent.v1', JSON.stringify([...projects, ...extra]));
+    await act(async () => root.render(<App onReady={() => {}} />));
+    await click('切换项目');
+    expect(document.activeElement).toBe(projectSearch());
+    expect(projectOptions()).toHaveLength(21);
+    expect(repoBar().querySelectorAll('.project-picker [role="row"]')).toHaveLength(7);
+    await searchProjects(' work/client-11 ');
+    expect(projectOptions().map(item => item.title)).toEqual([extra[11].path]);
+    await searchProjects('不存在');
+    expect(repoBar().textContent).toContain('没有匹配的项目');
+    await pressSearchKey('Enter');
+    await searchProjects('PROJECT ');
+    expect(projectOptions()).toHaveLength(9);
+    await pressSearchKey('Enter', true);
+    expect(git.open).not.toHaveBeenCalled();
+    await pressSearchKey('ArrowDown');
+    await pressSearchKey('Enter');
+    expect(git.open).toHaveBeenCalledWith(projects[3].path);
+    expect(projectSearch()).toBeNull();
+    expect(button('打开仓库 Project 4').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('下拉可跨组查找，取消不影响横向位置和分组，成功切换后展示目标项目', async () => {
+    const { scroller, entries } = await renderScrollableProjects();
+    await click('打开仓库 Project 1');
+    await chooseGroupAction(entries[5], '公司');
+    await scrollToProjectSix(scroller);
+    await click('切换项目');
+    expect(projectOptions()[0].getAttribute('aria-current')).toBe('page');
+    await searchProjects('公司');
+    expect(projectOptions().map(item => item.title)).toEqual([projects[5].path]);
+    await pressSearchKey('Escape');
+    expect(document.activeElement).toBe(button('切换项目'));
+    expect(scroller.scrollLeft).toBe(560);
+
+    await click('筛选项目分组');
+    const company = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent?.startsWith('公司'))!;
+    await act(async () => company.click());
+    await click('切换项目');
+    expect(projectSearch().value).toBe('');
+    expect(projectOptions()).toHaveLength(9);
+    await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(projectSearch()).toBeNull();
+    expect(repoBar().querySelectorAll('.repository-entry')).toHaveLength(1);
+    await click('切换项目');
+    await searchProjects('Project 9');
+    await act(async () => projectOptions()[0].click());
+    expect(repoBar().querySelectorAll('.repository-entry')).toHaveLength(9);
+    expect(button('打开仓库 Project 9').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('给其他项目分组、换组或移出分组时保留横向滚动位置', async () => {
+    const { scroller, entries } = await renderScrollableProjects();
+    await click('打开仓库 Project 1');
+    await scrollToProjectSix(scroller);
+
+    for (const [action, groupId] of [['公司', 'company'], ['个人', 'personal'], ['移出分组', undefined]] as const) {
+      await chooseGroupAction(entries[5], action);
+      expect(entries[5].dataset.groupId).toBe(groupId);
+      expect(scroller.scrollLeft).toBe(560);
+      expect(entries[0].classList.contains('selected')).toBe(true);
+    }
+  });
+
+  it('未分组列表因分组缩短时保留位置，视口变窄时仍显示当前项目', async () => {
+    let resizeList!: () => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(target: Element) {
+        if (target.matches('.repository-list')) resizeList = this.callback;
+      }
+      disconnect() {}
+    });
+    const { scroller, entries } = await renderScrollableProjects();
+    await click('打开仓库 Project 1');
+    await click('筛选项目分组');
+    const ungrouped = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent?.startsWith('未分组'))!;
+    await act(async () => ungrouped.click());
+    await scrollToProjectSix(scroller);
+
+    await chooseGroupAction(entries[5], '公司');
+    expect(entries[5].isConnected).toBe(false);
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 960 });
+    await act(async () => resizeList());
+    expect(scroller.scrollLeft).toBe(560);
+
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 240 });
+    await act(async () => resizeList());
+    expect(scroller.scrollLeft).toBe(0);
+  });
+
+  it('选中超出可视区域的项目时自动将其完整滚入可视区域', async () => {
+    const { scroller, entries } = await renderScrollableProjects();
 
     await click('打开仓库 Project 9');
     expect(entries[8].classList.contains('selected')).toBe(true);
@@ -164,6 +288,7 @@ describe('顶部横向项目列表', () => {
     await render();
     await click('打开仓库 Project 1');
     expect(Array.from(repoBar().querySelectorAll<HTMLButtonElement>('.repository-item')).every(node => node.disabled)).toBe(true);
+    expect(button('切换项目').disabled).toBe(true);
     await act(async () => finish({ ...emptyRepository(), ...projects[0], branch: 'main' }));
     expect(button('打开仓库 Project 1').disabled).toBe(false);
   });

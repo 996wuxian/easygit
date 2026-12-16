@@ -10,6 +10,7 @@ import {
   type WorkspaceFilter, type WorkspaceGroup, type WorkspaceOrganization,
 } from '../services/workspaceOrganization';
 import { ContextMenu } from './ContextMenu';
+import { RepositorySwitcher } from './RepositorySwitcher';
 import { SelectMenu, type SelectOption } from './SelectMenu';
 
 type RepositoryPress = {
@@ -205,21 +206,27 @@ export const RepositoryBar = memo(function RepositoryBar({
     return () => list.removeEventListener('wheel', onWheel);
   }, [updateRepositoryScroll]);
 
+  // 分组会重建 visibleWorkspaces，但不应把用户滚动到的位置拉回当前仓库。
   useEffect(() => {
     if (!selectedPath) return;
     ensureSelectedRepositoryVisible();
     const frame = window.requestAnimationFrame(ensureSelectedRepositoryVisible);
     return () => window.cancelAnimationFrame(frame);
-  }, [selectedPath, visibleWorkspaces, hasRepositoryOverflow, ensureSelectedRepositoryVisible]);
+  }, [selectedPath, filter, organization.pinned, hasRepositoryOverflow, ensureSelectedRepositoryVisible]);
 
   useEffect(() => {
     updateRepositoryScroll();
     const list = repositoryListRef.current;
+    if (!list) return;
+    let viewportWidth = list.clientWidth;
     const onResize = () => {
       updateRepositoryScroll();
+      // 筛选中的项目移出分组时，只有内容宽度变化，保留当前位置。
+      if (viewportWidth === list.clientWidth) return;
+      viewportWidth = list.clientWidth;
       ensureSelectedRepositoryVisible();
     };
-    if (list && typeof ResizeObserver !== 'undefined') {
+    if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(onResize);
       observer.observe(list);
       if (list.firstElementChild) observer.observe(list.firstElementChild);
@@ -356,6 +363,7 @@ export const RepositoryBar = memo(function RepositoryBar({
         </div>
       </div>
       {hasRepositoryOverflow && <button className="repository-scroll-button" title="向右滚动仓库列表" aria-label="向右滚动仓库列表" disabled={!repositoryScroll.canRight} onClick={() => scrollRepositories(1)}><IconChevronRight size={15} /></button>}
+      {workspaces.length > 0 && <RepositorySwitcher workspaces={workspaces} organization={organization} selectedPath={selectedPath} busy={busy} onOpen={onOpen} />}
       <button className="repository-add-button" title="打开本地仓库 · Ctrl O" aria-label="打开本地仓库" onClick={onAdd}><IconPlus size={16} /></button>
       {actions && <div className="repository-bar-actions">{actions}</div>}
     </div>
