@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { useDocumentScope } from './DocumentScope';
 import './context-menu.css';
 
-export function ContextMenu({ x, y, label, onClose, children, compact = false }: {
+export function ContextMenu({ x, y, label, onClose, children, compact = false, container }: {
   x: number; y: number; label: string; onClose: () => void; children: ReactNode; compact?: boolean;
+  container?: HTMLElement | null;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const document = useDocumentScope();
@@ -51,5 +52,5 @@ export function ContextMenu({ x, y, label, onClose, children, compact = false }:
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
         buttons[next]?.focus();
       }
-    }}>{children}</div>, document.body);
+    }}>{children}</div>, container ?? document.body);
 }

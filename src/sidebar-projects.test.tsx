@@ -230,6 +230,47 @@ describe('顶部横向项目列表', () => {
     expect(button('打开仓库 Project 9').getAttribute('aria-current')).toBe('page');
   });
 
+  it('在切换面板右键连续分组、置顶时保留搜索、滚动和焦点，不打开仓库', async () => {
+    await render();
+    await click('切换项目');
+    await searchProjects('Project');
+    const grid = repoBar().querySelector<HTMLElement>('.project-picker-grid')!;
+    grid.scrollTop = 54;
+    const target = () => projectOptions().find(item => item.title === projects[5].path)!;
+    for (const action of ['公司', '移出分组', '置顶项目', '取消置顶']) {
+      await act(async () => target().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+      const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="仓库操作 Project 6"]');
+      expect(menu).not.toBeNull();
+      const option = button(action, menu!);
+      await act(async () => option.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+      await act(async () => { option.focus(); option.click(); });
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(projectSearch().value).toBe('Project');
+      expect(document.activeElement).toBe(projectSearch());
+      expect(grid.scrollTop).toBe(54);
+      expect(target().textContent?.includes('公司')).toBe(action === '公司');
+      expect(projectOptions()[0] === target()).toBe(action === '置顶项目');
+    }
+    expect(git.open).not.toHaveBeenCalled();
+  });
+
+  it('切换面板的右键菜单可单独关闭，移除工作区仍需确认', async () => {
+    await render();
+    await click('切换项目');
+    await act(async () => projectOptions()[2].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(projectSearch());
+    await chooseGroupAction(projectOptions()[2], '移除工作区');
+    expect(projectSearch()).toBeNull();
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"][aria-label="移除工作区"]')!;
+    expect(dialog.textContent).toContain(projects[2].path);
+    await act(async () => button('取消', dialog).click());
+    expect(repoBar().querySelectorAll('.repository-entry')).toHaveLength(9);
+    expect(git.open).not.toHaveBeenCalled();
+  });
+
   it('给其他项目分组、换组或移出分组时保留横向滚动位置', async () => {
     const { scroller, entries } = await renderScrollableProjects();
     await click('打开仓库 Project 1');

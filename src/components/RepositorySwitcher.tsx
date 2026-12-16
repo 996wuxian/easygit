@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { IconCheck, IconChevronDown, IconPinFilled, IconSearch } from '@tabler/icons-react';
 import type { RecentRepository } from '../services/useRepository';
 import { isWorkspacePinned, workspaceGroupOf, type WorkspaceOrganization } from '../services/workspaceOrganization';
@@ -10,6 +10,7 @@ interface RepositorySwitcherProps {
   selectedPath: string;
   busy: boolean;
   onOpen: (path: string) => void | Promise<void>;
+  onContextMenu: (workspace: RecentRepository, event: MouseEvent<HTMLElement>, container: HTMLElement | null) => void;
 }
 
 export function RepositorySwitcher({ busy, onOpen, ...props }: RepositorySwitcherProps) {
@@ -50,12 +51,14 @@ export function RepositorySwitcher({ busy, onOpen, ...props }: RepositorySwitche
   </div>;
 }
 
-function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, onChoose }: Omit<RepositorySwitcherProps, 'busy' | 'onOpen'> & {
+function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, onChoose, onContextMenu }: Omit<RepositorySwitcherProps, 'busy' | 'onOpen'> & {
   id: string; onClose: () => void; onChoose: (path: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(() => Math.max(0, workspaces.findIndex(item => item.path === selectedPath)));
   const activeCell = useRef<HTMLDivElement>(null);
+  // 菜单挂在面板内，聚焦菜单项或点击操作时不会触发面板的外部关闭逻辑。
+  const picker = useRef<HTMLDivElement>(null);
   const search = query.trim().toLowerCase().replaceAll('\\', '/');
   const matches = workspaces.filter(item => !search || item.name.toLowerCase().includes(search)
     || item.path.toLowerCase().replaceAll('\\', '/').includes(search)
@@ -87,7 +90,7 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
     event.stopPropagation();
   }
 
-  return <div className="project-picker" role="dialog" aria-label="切换项目" id={id}>
+  return <div className="project-picker" role="dialog" aria-label="切换项目" id={id} ref={picker}>
     <div className="project-picker-search">
       <IconSearch size={17} aria-hidden="true" />
       <input autoFocus type="search" role="combobox" aria-label="搜索全部项目" placeholder="搜索项目名称、路径或分组"
@@ -105,7 +108,8 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
             const current = item.path === selectedPath;
             return <div key={item.path} role="gridcell" id={`${gridId}-${index}`} aria-selected={index === active}
               aria-current={current ? 'page' : undefined} title={item.path} ref={index === active ? activeCell : undefined}
-              className="project-picker-item" onMouseDown={event => event.preventDefault()} onClick={() => onChoose(item.path)}>
+              className="project-picker-item" onMouseDown={event => event.preventDefault()} onClick={() => onChoose(item.path)}
+              onContextMenu={event => onContextMenu(item, event, picker.current)}>
               <span className="repository-item-initial" aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}
                 {group && <span className="workspace-group-dot repository-entry-group-dot" data-color={group.color} />}
               </span>

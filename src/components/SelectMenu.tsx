@@ -5,9 +5,9 @@ import './select-menu.css';
 
 export interface SelectOption { value: string; label: string; icon: ReactNode }
 
-export function SelectMenu({ options, value, onChange, label, listLabel, className = '' }: {
+export function SelectMenu({ options, value, onChange, label, listLabel, className = '', menuClassName }: {
   options: readonly SelectOption[]; value: string; onChange?: (value: string) => void;
-  label: string; listLabel: string; className?: string;
+  label: string; listLabel: string; className?: string; menuClassName?: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -91,7 +91,7 @@ export function SelectMenu({ options, value, onChange, label, listLabel, classNa
       onKeyDown={handleKey} onClick={() => setActiveIndex(open ? null : selectedIndex)}>
       {selected?.icon}<span>{selected?.label ?? label}</span><IconChevronDown className="select-chevron" size={15} aria-hidden="true" />
     </button>
-    {open && createPortal(<div className="select-menu" style={position} role="listbox" aria-label={listLabel} id={listId} ref={listRef}>
+    {open && createPortal(<div className={menuClassName ? `select-menu ${menuClassName}` : 'select-menu'} style={position} role="listbox" aria-label={listLabel} id={listId} ref={listRef}>
       {options.map((option, index) => <div key={option.value} id={`${listId}-${index}`} role="option"
         aria-selected={option.value === value} className={`select-option ${index === active ? 'highlighted' : ''}`}
         title={option.label} onPointerMove={() => setActiveIndex(index)} onMouseDown={event => event.preventDefault()}

@@ -8,6 +8,19 @@
 .repository-switch-trigger:hover:not(:disabled) { background: var(--bg-card-hover); color: var(--text); border-color: var(--border-strong); }
 .repository-switch-trigger[aria-expanded='true'] { color: var(--primary); background: var(--primary-soft); }
 .repository-switch-trigger[aria-expanded='true'] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .repository-switch-trigger svg, .repository-group-filter .select-chevron {
+    transition: transform 180ms cubic-bezier(.2, .75, .3, 1);
+  }
+  .project-picker, .repository-filter-menu {
+    animation: repository-dropdown-in 180ms cubic-bezier(.2, .75, .3, 1);
+  }
+}
+/* 由 top 或 bottom 决定展开方向，避免 transform 改变内部右键菜单的固定定位基准。 */
+@keyframes repository-dropdown-in {
+  from { opacity: 0; margin-block: -8px; }
+  to { opacity: 1; margin-block: 0; }
+}
 .project-picker {
   position: absolute; z-index: 900; top: calc(100% - 2px); right: 14px;
   display: flex; flex-direction: column; width: min(792px, 100% - 28px); max-height: min(498px, 100vh - 132px);

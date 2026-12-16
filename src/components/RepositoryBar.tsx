@@ -45,7 +45,7 @@ export const RepositoryBar = memo(function RepositoryBar({
   const [repositoryTooltip, setRepositoryTooltip] = useState<{
     name: string; path: string; pinned: boolean; group: WorkspaceGroup | null; left: number; top: number;
   } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ workspace: RecentRepository; x: number; y: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ workspace: RecentRepository; x: number; y: number; container?: HTMLElement | null } | null>(null);
   const [draggingRepository, setDraggingRepository] = useState<string | null>(null);
   const [dropTargetRepository, setDropTargetRepository] = useState<string | null>(null);
   const [repositoryScroll, setRepositoryScroll] = useState({ canLeft: false, canRight: false });
@@ -178,10 +178,10 @@ export const RepositoryBar = memo(function RepositoryBar({
     });
   }
 
-  function openContextMenu(workspace: RecentRepository, event: ReactMouseEvent<HTMLElement>) {
+  function openContextMenu(workspace: RecentRepository, event: ReactMouseEvent<HTMLElement>, container?: HTMLElement | null) {
     event.preventDefault();
     setRepositoryTooltip(null);
-    setContextMenu({ workspace, x: event.clientX, y: event.clientY });
+    setContextMenu({ workspace, x: event.clientX, y: event.clientY, container });
   }
 
   useEffect(() => {
@@ -301,6 +301,7 @@ export const RepositoryBar = memo(function RepositoryBar({
     <div className="repository-navigation" aria-label="仓库列表">
       <SelectMenu
         className="repository-group-filter"
+        menuClassName="repository-filter-menu"
         label="筛选项目分组"
         listLabel="项目分组"
         value={filter}
@@ -363,7 +364,8 @@ export const RepositoryBar = memo(function RepositoryBar({
         </div>
       </div>
       {hasRepositoryOverflow && <button className="repository-scroll-button" title="向右滚动仓库列表" aria-label="向右滚动仓库列表" disabled={!repositoryScroll.canRight} onClick={() => scrollRepositories(1)}><IconChevronRight size={15} /></button>}
-      {workspaces.length > 0 && <RepositorySwitcher workspaces={workspaces} organization={organization} selectedPath={selectedPath} busy={busy} onOpen={onOpen} />}
+      {workspaces.length > 0 && <RepositorySwitcher workspaces={workspaces} organization={organization}
+        selectedPath={selectedPath} busy={busy} onOpen={onOpen} onContextMenu={openContextMenu} />}
       <button className="repository-add-button" title="打开本地仓库 · Ctrl O" aria-label="打开本地仓库" onClick={onAdd}><IconPlus size={16} /></button>
       {actions && <div className="repository-bar-actions">{actions}</div>}
     </div>
@@ -379,7 +381,8 @@ export const RepositoryBar = memo(function RepositoryBar({
       document.body,
     )}
     {contextMenu && menuWorkspace && (
-      <ContextMenu x={contextMenu.x} y={contextMenu.y} label={`仓库操作 ${menuWorkspace.name}`} onClose={() => setContextMenu(null)}>
+      <ContextMenu x={contextMenu.x} y={contextMenu.y} container={contextMenu.container}
+        label={`仓库操作 ${menuWorkspace.name}`} onClose={() => setContextMenu(null)}>
         <div className="context-menu-heading">{menuWorkspace.name}</div>
         <button type="button" role="menuitem" onClick={() => { onTogglePin(menuWorkspace); setContextMenu(null); }}>
           {menuPinned ? <IconPinnedOff size={15} aria-hidden="true" /> : <IconPin size={15} aria-hidden="true" />}
