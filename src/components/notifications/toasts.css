@@ -7,7 +7,7 @@
 .toast-slot--exiting { pointer-events: none; }
 .toast-slot--exiting .toast { opacity: 0; transform: translate3d(0, -6px, 0); transition: transform 240ms cubic-bezier(.4, 0, .8, .2), opacity 160ms ease; }
 .toast-slot--back .toast { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
-.toast-icon { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); }
+.toast-icon { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; border-radius: 50%; background: var(--success-soft); color: var(--success); }
 .toast.error .toast-icon { background: color-mix(in srgb, var(--danger) 14%, var(--bg-card)); color: var(--danger); }
 .toast-message { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .toast-count { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--bg-soft); color: var(--text-muted); text-align: center; font-size: var(--text-xs, 12px); line-height: 18px; }

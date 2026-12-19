@@ -1,11 +1,11 @@
 .repository-navigation { position: relative; }
 .repository-switcher { flex: 0 0 auto; }
 .repository-switch-trigger {
-  display: flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 9px;
-  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card);
-  color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap;
+  display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 11px;
+  border: 1px solid transparent; border-radius: 10px; background: var(--bg-soft);
+  color: var(--text-muted); font-size: var(--text-xs); font-weight: 500; white-space: nowrap;
 }
-.repository-switch-trigger:hover:not(:disabled) { background: var(--bg-card-hover); color: var(--text); border-color: var(--border-strong); }
+.repository-switch-trigger:hover:not(:disabled) { background: var(--bg-card-hover); color: var(--text); border-color: var(--border); }
 .repository-switch-trigger[aria-expanded='true'] { color: var(--primary); background: var(--primary-soft); }
 .repository-switch-trigger[aria-expanded='true'] svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: no-preference) {

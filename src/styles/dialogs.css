@@ -1,7 +1,7 @@
-.dialog-backdrop { position: fixed; z-index: 1000; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(4px); animation: fade-in .15s ease-out; }
-.dialog { width: 520px; max-width: 100%; max-height: calc(100vh - 64px); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-lg, 16px); background: var(--bg-card); padding: 24px 26px; box-shadow: 0 24px 80px rgba(15, 23, 42, 0.22); animation: dialog-in .2s ease-out; }
+.dialog-backdrop { position: fixed; z-index: 1000; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.34); backdrop-filter: blur(6px); animation: fade-in .15s ease-out; }
+.dialog { width: 520px; max-width: 100%; max-height: calc(100vh - 64px); overflow-y: auto; border: 1px solid var(--border); border-radius: 22px; background: var(--bg-card); padding: 24px 26px; box-shadow: 0 24px 80px rgba(15, 23, 42, 0.22); animation: dialog-in .2s ease-out; }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.dialog-heading h2 { margin: 0; font-family: var(--font-display, var(--font-sans)); font-size: 21px; font-weight: 400; letter-spacing: .03em; }
+.dialog-heading h2 { margin: 0; font-family: var(--font-sans); font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
 .dialog-description { color: var(--text-muted); font-size: var(--text-sm, 13px); line-height: 1.75; margin: 0 0 18px; }
 .dialog-description code { font-size: var(--text-sm, 13px); color: var(--primary); }
 
@@ -96,21 +96,21 @@
 .command-footer kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; background: var(--bg-soft); }
 
 .settings-section h3 { font-size: var(--text-base, 14px); display: flex; gap: 8px; align-items: center; font-weight: 600; margin: 0 0 6px; }
-.settings-section > p { color: var(--text-muted); font-size: var(--text-sm, 13px); margin: 0 0 16px; }
+.settings-section > p { color: var(--text-muted); font-size: var(--text-sm, 13px); margin: 0 0 12px; }
 .theme-options { display: flex; gap: 14px; }
 .theme-options > button { flex: 1; border: 1px solid var(--border); padding: 6px; border-radius: var(--radius-md, 12px); }
 .theme-options > button:hover { border-color: var(--border-strong); }
 .theme-options > button.chosen { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
-.theme-preview { display: flex; position: relative; gap: 5px; height: 92px; border-radius: var(--radius-sm, 8px); overflow: hidden; padding: 16px 10px 10px 35px; background: #f2f3f5; }
-.theme-preview:before { content: ''; position: absolute; width: 16px; left: 9px; top: 10px; bottom: 10px; background: #202329; border-radius: 5px; }
-.theme-preview i { flex: 1; background: #fff; border: 1px solid #e3e6ec; border-radius: 5px; }
-.dark-preview { background: #1b1d22; }
-.dark-preview:before { background: #131518; }
-.dark-preview i { background: #282c34; border-color: #363b45; }
+.theme-preview { display: flex; position: relative; gap: 5px; height: 92px; border-radius: var(--radius-sm, 10px); overflow: hidden; padding: 16px 10px 10px 35px; background: #f4f5f7; border: 1px solid rgba(17, 24, 39, 0.06); }
+.theme-preview:before { content: ''; position: absolute; width: 16px; left: 9px; top: 10px; bottom: 10px; background: #ffffff; border: 1px solid rgba(17, 24, 39, 0.08); border-radius: 6px; box-shadow: 0 2px 6px rgba(16, 24, 40, 0.06); }
+.theme-preview i { flex: 1; background: #fff; border: 1px solid rgba(17, 24, 39, 0.08); border-radius: 6px; }
+.dark-preview { background: #131519; border-color: rgba(255, 255, 255, 0.06); }
+.dark-preview:before { background: #1b1d22; border-color: rgba(255, 255, 255, 0.08); }
+.dark-preview i { background: #1b1d22; border-color: rgba(255, 255, 255, 0.08); }
 .theme-options > button > span:last-child { display: flex; align-items: center; gap: 6px; padding: 10px 6px 5px; font-size: var(--text-sm, 13px); font-weight: 500; }
 .theme-options > button > span:last-child > svg:last-child:not(:first-child) { margin-left: auto; color: var(--primary); }
 
-.settings-link { display: flex; align-items: center; gap: 12px; padding: 15px 4px; margin-top: 12px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); width: 100%; text-align: left; }
+.settings-link { display: flex; align-items: center; gap: 12px; padding: 12px 4px; margin-top: 10px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); width: 100%; text-align: left; }
 .settings-link + .settings-link { margin-top: 0; border-top: 0; }
 .settings-link:hover { background: var(--bg-soft); border-radius: var(--radius-sm, 8px); padding-inline: 10px; margin-inline: -6px; width: calc(100% + 12px); }
 .settings-link > span { flex: 1; }

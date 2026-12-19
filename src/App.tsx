@@ -418,6 +418,8 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
   }
   const stagedCount = snapshot.files.filter(f => f.staged).length;
   const changedCount = snapshot.files.filter(f => f.unstaged || f.untracked && !f.staged).length;
+  const totalChanges = changedCount + stagedCount;
+  const workspaceClean = totalChanges === 0 && !snapshot.operation;
   const mergeDisabled = busy || syncing || Boolean(snapshot.operation);
   const canPush = Boolean(snapshot.remote && snapshot.head && !snapshot.branch.startsWith('detached@') && (!snapshot.hasUpstream || snapshot.ahead > 0));
   const pushTitle = !snapshot.remote ? '请先配置远程仓库' : !snapshot.head ? '请先创建提交' : snapshot.branch.startsWith('detached@') ? '游离 HEAD 状态无法推送' : snapshot.hasUpstream && !snapshot.ahead ? '没有待推送的提交' : snapshot.hasUpstream ? `推送当前分支（${snapshot.ahead} 个待推送提交）` : '首次推送并设置上游分支';
@@ -499,10 +501,37 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
       <main className="main-scroll">
       {hasRepository ? <div className="workspace-body">
         <section className="repository-overview" aria-label="当前仓库">
-          <button className="branch-card" onClick={() => setModal('branches')} title="切换分支"><span className="branch-card-top"><span><IconGitBranch size={15} />当前分支</span></span><strong>{snapshot.branch || '尚无分支'}</strong><IconChevronDown className="branch-card-chevron" size={15} /></button>
-          <div className="metric-card"><span className="metric-label">未暂存</span><strong>{changedCount}</strong></div>
-          <div className="metric-card"><span className="metric-label">已暂存</span><strong>{stagedCount}</strong></div>
-          <div className="metric-card"><span className="metric-label">待推送</span><strong>{snapshot.ahead}</strong></div>
+          <button className={`branch-card${workspaceClean ? ' is-clean' : ' has-changes'}`} onClick={() => setModal('branches')} title="切换分支">
+            <span className="branch-card-icon" aria-hidden="true"><IconGitBranch size={18} /></span>
+            <span className="branch-card-body">
+              <span className="branch-card-meta">
+                <span className={`status-dot${workspaceClean ? ' is-clean' : ' is-dirty'}`} aria-hidden="true" />
+                <span className="branch-card-label">当前分支</span>
+                {snapshot.behind > 0 && <span className="branch-sync-pill is-behind">落后 {snapshot.behind}</span>}
+                {snapshot.ahead > 0 && <span className="branch-sync-pill is-ahead">领先 {snapshot.ahead}</span>}
+              </span>
+              <strong>{snapshot.branch || '尚无分支'}</strong>
+            </span>
+            <span className="branch-card-chevron" aria-hidden="true"><IconChevronDown size={15} /></span>
+          </button>
+          <div className={`metric-card${changedCount > 0 ? ' is-warning' : ''}`}>
+            <div className="metric-card-top">
+              <span className="metric-label"><span className="status-dot" aria-hidden="true" />未暂存</span>
+              <strong>{changedCount}</strong>
+            </div>
+          </div>
+          <div className={`metric-card${stagedCount > 0 ? ' is-success' : ''}`}>
+            <div className="metric-card-top">
+              <span className="metric-label"><span className="status-dot" aria-hidden="true" />已暂存</span>
+              <strong>{stagedCount}</strong>
+            </div>
+          </div>
+          <div className={`metric-card${snapshot.ahead > 0 ? ' is-accent' : ''}`}>
+            <div className="metric-card-top">
+              <span className="metric-label"><span className="status-dot" aria-hidden="true" />待推送</span>
+              <strong>{snapshot.ahead}</strong>
+            </div>
+          </div>
         </section>
 
         <OperationBanner key={snapshot.path} snapshot={snapshot} busy={busy} onAction={repo.actOnOperation} />
@@ -511,12 +540,12 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
 
         <div className="workspace-footer"><span>{repo.gitVersion || snapshot.gitVersion}</span><span>拖动 <span className="footer-grip">⠿</span> 调整位置 · 拖动边框调整大小<span className="footer-divider">·</span><kbd>Ctrl K</kbd> 命令</span></div>
       </div> : <section className="repository-empty" aria-label="尚未打开仓库">
-        <IconFolderOpen size={38} stroke={1.2} />
+        <div className="empty-hero-icon" aria-hidden="true"><IconFolderOpen size={30} stroke={1.6} /></div>
         <h1>打开一个仓库</h1>
         <p>选择本地 Git 项目以开始。</p>
-        <button className="primary-button" disabled={busy} onClick={() => setModal('open')}><IconPlus size={16} />打开仓库<kbd>Ctrl O</kbd></button>
+        <button className="primary-button empty-primary-action" disabled={busy} onClick={() => setModal('open')}><IconPlus size={16} />打开仓库<kbd>Ctrl O</kbd></button>
         <div className="repository-entry-actions"><button className="secondary-button" disabled={busy} onClick={() => setModal('clone')}><IconArrowDown size={16} />克隆仓库</button><button className="secondary-button" disabled={busy} onClick={() => setModal('init')}><IconGitBranch size={16} />初始化仓库</button></div>
-        {repo.recents.length > 0 && <div className="empty-recent-list"><span>最近打开</span>{repo.recents.map(item => <button key={item.path} disabled={busy || !isDesktop()} title={item.path} onClick={() => { void openRepositoryPath(item.path); }}><IconFolder size={16} /><strong>{item.name}</strong><small>{item.path}</small><IconChevronRight size={14} /></button>)}</div>}
+        {repo.recents.length > 0 && <div className="empty-recent-list"><span>最近打开</span>{repo.recents.map(item => <button key={item.path} disabled={busy || !isDesktop()} title={item.path} onClick={() => { void openRepositoryPath(item.path); }}><span className="empty-recent-icon" aria-hidden="true"><IconFolder size={16} /></span><strong>{item.name}</strong><small>{item.path}</small><IconChevronRight size={14} /></button>)}</div>}
       </section>}
       </main>
     </div>

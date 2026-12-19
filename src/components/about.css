@@ -1,7 +1,7 @@
 .dialog.about-dialog { width: 580px; }
 .about-identity { display: flex; gap: 16px; align-items: center; padding: 8px 0 22px; }
 .about-identity img { width: 52px; height: 52px; border-radius: 14px; }
-.about-identity h3 { margin: 0; font-family: var(--font-display, var(--font-sans)); font-size: 23px; font-weight: 400; letter-spacing: .03em; }
+.about-identity h3 { margin: 0; font-family: var(--font-sans); font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
 .about-identity h3 span { margin-left: 8px; color: var(--text-muted); font: var(--text-xs, 12px) var(--mono); }
 .about-identity p { margin: 6px 0 0; color: var(--text-muted); font-size: var(--text-sm, 13px); }
 .about-details { margin: 0 0 22px; display: grid; gap: 14px; }
