@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  IconCheck, IconChevronLeft, IconChevronRight, IconFolder, IconFolderOff, IconFolders,
+  IconCheck, IconChevronLeft, IconChevronRight, IconFolder, IconFolderOff, IconFolderOpen, IconFolders,
   IconPin, IconPinFilled, IconPinnedOff, IconPlus, IconSettings, IconTrash, IconX,
 } from '@tabler/icons-react';
 import type { RecentRepository } from '../services/useRepository';
@@ -31,6 +31,7 @@ interface RepositoryBarProps {
   onAssignGroup: (workspace: RecentRepository, groupId: string | null) => void;
   onManageGroups: () => void;
   onOpen: (path: string) => void | Promise<void>;
+  onOpenDirectory: (path: string) => void;
   onRemove: (workspace: RecentRepository) => void;
   onAdd: () => void;
   onMove: (fromPath: string, toPath: string) => void;
@@ -40,7 +41,7 @@ interface RepositoryBarProps {
 export const RepositoryBar = memo(function RepositoryBar({
   workspaces, selectedPath, busy, organization, filter,
   onFilterChange, onTogglePin, onAssignGroup, onManageGroups,
-  onOpen, onRemove, onAdd, onMove, actions,
+  onOpen, onOpenDirectory, onRemove, onAdd, onMove, actions,
 }: RepositoryBarProps) {
   const [repositoryTooltip, setRepositoryTooltip] = useState<{
     name: string; path: string; pinned: boolean; group: WorkspaceGroup | null; left: number; top: number;
@@ -387,6 +388,10 @@ export const RepositoryBar = memo(function RepositoryBar({
         <button type="button" role="menuitem" onClick={() => { onTogglePin(menuWorkspace); setContextMenu(null); }}>
           {menuPinned ? <IconPinnedOff size={15} aria-hidden="true" /> : <IconPin size={15} aria-hidden="true" />}
           <span>{menuPinned ? '取消置顶' : '置顶项目'}</span>
+        </button>
+        <button type="button" role="menuitem" disabled={busy || !menuWorkspace.path}
+          onClick={() => { setContextMenu(null); onOpenDirectory(menuWorkspace.path); }}>
+          <IconFolderOpen size={15} aria-hidden="true" /><span>打开项目所在位置</span>
         </button>
         <div className="context-menu-divider" role="separator" />
         <div className="context-menu-note">项目分组</div>

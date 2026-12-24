@@ -8,7 +8,7 @@ import { emptyRepository, git } from './services/git';
 vi.mock('./services/git', async importOriginal => ({
   ...await importOriginal<typeof import('./services/git')>(),
   isDesktop: () => false,
-  git: { stashes: vi.fn(), open: vi.fn(), diff: vi.fn(), fetch: vi.fn() },
+  git: { stashes: vi.fn(), open: vi.fn(), openDirectory: vi.fn(), diff: vi.fn(), fetch: vi.fn() },
 }));
 vi.mock('./components/WindowControls', () => ({ WindowControls: () => null }));
 
@@ -207,7 +207,9 @@ describe('顶部横向项目列表', () => {
     await chooseGroupAction(entries[5], '公司');
     await scrollToProjectSix(scroller);
     await click('切换项目');
-    expect(projectOptions()[0].getAttribute('aria-current')).toBe('page');
+    expect(projectOptions().map(item => item.title).slice(0, 2)).toEqual([projects[5].path, projects[0].path]);
+    expect(projectOptions()[1].getAttribute('aria-current')).toBe('page');
+    expect(projectOptions()[1].getAttribute('aria-selected')).toBe('true');
     await searchProjects('公司');
     expect(projectOptions().map(item => item.title)).toEqual([projects[5].path]);
     await pressSearchKey('Escape');
@@ -230,6 +232,34 @@ describe('顶部横向项目列表', () => {
     expect(button('打开仓库 Project 9').getAttribute('aria-current')).toBe('page');
   });
 
+  it('按分组独立换行，方向键跨组选择，搜索时隐藏空组', async () => {
+    const { entries } = await renderScrollableProjects();
+    await chooseGroupAction(entries[5], '公司');
+    await chooseGroupAction(entries[3], '个人');
+    await chooseGroupAction(entries[7], '个人');
+    await click('切换项目');
+    const headings = () => Array.from(repoBar().querySelectorAll('.project-picker-heading'), node => node.textContent);
+    expect(headings()).toEqual(['个人', '公司', '未分组']);
+    expect(projectOptions().slice(0, 3).map(item => item.title)).toEqual([projects[3].path, projects[7].path, projects[5].path]);
+    await pressSearchKey('ArrowRight');
+    await pressSearchKey('ArrowDown');
+    expect(projectOptions()[2].getAttribute('aria-selected')).toBe('true');
+    await searchProjects('公司');
+    expect(headings()).toEqual(['公司']);
+  });
+
+  it('从项目栏和切换面板打开右键项目所在位置，不切换当前仓库', async () => {
+    const { entries } = await renderScrollableProjects();
+    await click('打开仓库 Project 1');
+    vi.mocked(git.open).mockClear();
+    await chooseGroupAction(entries[2], '打开项目所在位置');
+    await click('切换项目');
+    await chooseGroupAction(projectOptions()[5], '打开项目所在位置');
+    expect(vi.mocked(git.openDirectory).mock.calls).toEqual([[projects[2].path], [projects[5].path]]);
+    expect(git.open).not.toHaveBeenCalled();
+    expect(button('打开仓库 Project 1').getAttribute('aria-current')).toBe('page');
+  });
+
   it('在切换面板右键连续分组、置顶时保留搜索、滚动和焦点，不打开仓库', async () => {
     await render();
     await click('切换项目');
@@ -248,8 +278,8 @@ describe('顶部横向项目列表', () => {
       expect(projectSearch().value).toBe('Project');
       expect(document.activeElement).toBe(projectSearch());
       expect(grid.scrollTop).toBe(54);
-      expect(target().textContent?.includes('公司')).toBe(action === '公司');
-      expect(projectOptions()[0] === target()).toBe(action === '置顶项目');
+      expect(target().closest('[role="rowgroup"]')?.getAttribute('aria-label')).toBe(action === '公司' ? '公司' : '未分组');
+      expect(projectOptions()[0] === target()).toBe(action === '公司' || action === '置顶项目');
     }
     expect(git.open).not.toHaveBeenCalled();
   });

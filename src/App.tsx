@@ -411,9 +411,9 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
       setSelectedCommit(null); setCommitDetailStatus(null); setComparingBranches(false); setMergeRequest(null);
     }
   }, [repo.open, closeModal, organization]);
-  async function openProjectDirectory() {
-    if (!snapshot.path) return;
-    try { await git.openDirectory(snapshot.path); }
+  async function openProjectDirectory(directory = snapshot.path) {
+    if (!directory) return;
+    try { await git.openDirectory(directory); }
     catch (error) { notify(`无法打开项目文件夹：${String(error)}`, true); }
   }
   const stagedCount = snapshot.files.filter(f => f.staged).length;
@@ -488,6 +488,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
         onFilterChange={setWorkspaceFilter}
         onTogglePin={handleTogglePin}
         onAssignGroup={handleAssignGroup}
+        onOpenDirectory={openProjectDirectory}
         onManageGroups={openWorkspaceGroupsModal}
         onOpen={openRepositoryPath}
         onRemove={requestRemoval}

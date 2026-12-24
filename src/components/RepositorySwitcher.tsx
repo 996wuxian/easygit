@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { IconCheck, IconChevronDown, IconPinFilled, IconSearch } from '@tabler/icons-react';
 import type { RecentRepository } from '../services/useRepository';
-import { isWorkspacePinned, workspaceGroupOf, type WorkspaceOrganization } from '../services/workspaceOrganization';
+import { isWorkspacePinned, type WorkspaceOrganization } from '../services/workspaceOrganization';
 import './repository-switcher.css';
 
 interface RepositorySwitcherProps {
@@ -55,21 +55,41 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
   id: string; onClose: () => void; onChoose: (path: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState(() => Math.max(0, workspaces.findIndex(item => item.path === selectedPath)));
+  const [cursorPath, setCursorPath] = useState(selectedPath);
   const activeCell = useRef<HTMLDivElement>(null);
   // 菜单挂在面板内，聚焦菜单项或点击操作时不会触发面板的外部关闭逻辑。
   const picker = useRef<HTMLDivElement>(null);
   const search = query.trim().toLowerCase().replaceAll('\\', '/');
-  const matches = workspaces.filter(item => !search || item.name.toLowerCase().includes(search)
-    || item.path.toLowerCase().replaceAll('\\', '/').includes(search)
-    || (workspaceGroupOf(organization, item.path)?.name ?? '未分组').toLowerCase().includes(search));
-  const active = Math.min(cursor, matches.length - 1);
   const columns = window.innerWidth >= 900 ? 3 : window.innerWidth >= 640 ? 2 : 1;
+  const sections = [...organization.groups, null].map(group => ({
+    group, name: group?.name ?? '未分组', items: [] as RecentRepository[],
+  }));
+  const byGroup = new Map(sections.map(section => [section.group?.id, section]));
+  for (const item of workspaces) {
+    const section = byGroup.get(organization.groupByPath[item.path]) ?? sections[sections.length - 1];
+    if (!search || item.name.toLowerCase().includes(search)
+      || item.path.toLowerCase().replaceAll('\\', '/').includes(search)
+      || section.name.toLowerCase().includes(search)) section.items.push(item);
+  }
+
+  const matches = sections.flatMap(section => section.items);
+  const active = matches.length ? Math.max(0, matches.findIndex(item => item.path === cursorPath)) : -1;
+  // 每组独立换行，方向键按实际行宽移动。
+  let offset = 0;
+  const groups = sections.filter(section => section.items.length).map(section => {
+    const rows = [];
+    for (let i = 0; i < section.items.length; i += columns) {
+      const items = section.items.slice(i, i + columns);
+      rows.push({ start: offset, items });
+      offset += items.length;
+    }
+    return { ...section, rows };
+  });
   const gridId = `${id}-grid`;
 
   useLayoutEffect(() => {
     activeCell.current?.scrollIntoView({ block: 'nearest' });
-  }, [active, query]);
+  }, [cursorPath, query]);
 
   function handleKey(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -79,12 +99,15 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
       if (matches[active]) onChoose(matches[active].path);
     } else if (matches.length && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       let next = active;
-      if (event.key === 'ArrowDown') next += columns;
-      else if (event.key === 'ArrowUp') next -= columns;
-      else if (event.key === 'ArrowRight' && input.selectionStart === query.length) next++;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const rows = groups.flatMap(group => group.rows);
+        const row = rows.findIndex(entry => active < entry.start + entry.items.length);
+        const target = rows[row + (event.key === 'ArrowDown' ? 1 : -1)];
+        if (target) next = target.start + Math.min(active - rows[row].start, target.items.length - 1);
+      } else if (event.key === 'ArrowRight' && input.selectionStart === query.length) next++;
       else if (event.key === 'ArrowLeft' && input.selectionEnd === 0) next--;
       else return;
-      setCursor(Math.max(0, Math.min(next, matches.length - 1)));
+      setCursorPath(matches[next]?.path ?? matches[active].path);
     } else return;
     event.preventDefault();
     event.stopPropagation();
@@ -96,31 +119,35 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
       <input autoFocus type="search" role="combobox" aria-label="搜索全部项目" placeholder="搜索项目名称、路径或分组"
         aria-expanded="true" aria-haspopup="grid" aria-controls={gridId} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? `${gridId}-${active}` : undefined}
-        value={query} onChange={event => { setQuery(event.target.value); setCursor(0); }} onKeyDown={handleKey} />
+        value={query} onChange={event => { setQuery(event.target.value); setCursorPath(''); }} onKeyDown={handleKey} />
       <span role="status">{search ? `${matches.length} / ${workspaces.length}` : `全部项目 · ${workspaces.length}`}</span>
     </div>
     <div role="grid" aria-label="全部项目" id={gridId} className="project-picker-grid">
-      {Array.from({ length: Math.ceil(matches.length / columns) }, (_, row) =>
-        <div key={row} role="row" className="project-picker-row" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-          {matches.slice(row * columns, (row + 1) * columns).map((item, column) => {
-            const index = row * columns + column;
-            const group = workspaceGroupOf(organization, item.path);
-            const current = item.path === selectedPath;
-            return <div key={item.path} role="gridcell" id={`${gridId}-${index}`} aria-selected={index === active}
-              aria-current={current ? 'page' : undefined} title={item.path} ref={index === active ? activeCell : undefined}
-              className="project-picker-item" onMouseDown={event => event.preventDefault()} onClick={() => onChoose(item.path)}
-              onContextMenu={event => onContextMenu(item, event, picker.current)}>
-              <span className="repository-item-initial" aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}
-                {group && <span className="workspace-group-dot repository-entry-group-dot" data-color={group.color} />}
-              </span>
-              <div className="project-picker-info">
-                <strong>{item.name}</strong>
-                <small>{group && `${group.name} · `}{item.path}</small>
-              </div>
-              {isWorkspacePinned(organization, item.path) && <IconPinFilled size={13} aria-label="已置顶" />}
-              {current && <IconCheck size={16} aria-label="当前项目" />}
-            </div>;
-          })}
+      {groups.map(({ group, name, rows }) =>
+        <div key={group?.id ?? ''} role="rowgroup" aria-label={name} className="project-picker-group">
+          <div className="project-picker-heading" aria-hidden="true">
+            <span className="workspace-group-dot" data-color={group?.color ?? 'slate'} />{name}
+          </div>
+          {rows.map(({ start, items }) =>
+            <div key={start} role="row" className="project-picker-row" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+              {items.map((item, column) => {
+                const index = start + column;
+                const current = item.path === selectedPath;
+                return <div key={item.path} role="gridcell" id={`${gridId}-${index}`} aria-selected={index === active}
+                  aria-current={current ? 'page' : undefined} title={item.path} ref={index === active ? activeCell : undefined}
+                  className="project-picker-item" onMouseDown={event => event.preventDefault()} onClick={() => onChoose(item.path)}
+                  onContextMenu={event => onContextMenu(item, event, picker.current)}>
+                  <span className="repository-item-initial" aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="project-picker-info">
+                    <strong>{item.name}</strong>
+                    <small>{item.path}</small>
+                  </div>
+                  {isWorkspacePinned(organization, item.path) && <IconPinFilled size={13} aria-label="已置顶" />}
+                  {current && <IconCheck size={16} aria-label="当前项目" />}
+                </div>;
+              })}
+            </div>)}
         </div>)}
     </div>
     {!matches.length && <div className="project-picker-empty">没有匹配的项目</div>}
