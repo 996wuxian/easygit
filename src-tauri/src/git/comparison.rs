@@ -36,7 +36,15 @@ pub(super) fn head_object(root: &Path, file: &str) -> Result<Option<GitVersionOb
     if optional_text(root, &["rev-parse", "--verify", "HEAD"])?.is_none() {
         return Ok(None);
     }
-    let entries = run(root, &["ls-tree", "-z", "HEAD", "--", file])?;
+    tree_object(root, "HEAD", file)
+}
+
+pub(super) fn tree_object(
+    root: &Path,
+    revision: &str,
+    file: &str,
+) -> Result<Option<GitVersionObject>, String> {
+    let entries = run(root, &["ls-tree", "-z", revision, "--", file])?;
     for record in entries.split(|byte| *byte == 0) {
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
             continue;

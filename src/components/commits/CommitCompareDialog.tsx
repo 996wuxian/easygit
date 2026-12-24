@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { IconArrowsExchange } from '@tabler/icons-react';
 import { git, type GitCommit, type RevisionComparison } from '../../services/git';
 import { Dialog } from '../Dialog';
+import { MediaDiff, MediaViewToolbar } from '../diff/MediaDiff';
+import { useVersionPreview } from '../diff/useMediaDiff';
 import { PatchView } from '../diff/PatchView';
 import '../diff/inspection.css';
 
@@ -27,14 +29,19 @@ export function CommitCompareDialog({ path, base, target, onClose }: {
     }).catch(error => { if (active) setResult({ key, error: String(error) }); });
     return () => { active = false; };
   }, [path, left.hash, right.hash, key]);
+  const entry = comparison?.files.find(file => file.path === selected);
+  const { media, toggle, preview } = useVersionPreview({ path, commit: comparison?.target ?? '', compareBase: comparison?.base }, {
+    originalPath: entry?.oldPath ?? selected, modifiedPath: selected, originalLabel: '基准版本', modifiedLabel: '目标版本',
+  }, Boolean(entry));
   useEffect(() => {
+    if (preview) return;
     if (!comparison || !selected || !comparison.files.some(file => file.path === selected)) return;
     let active = true;
     void git.comparisonDiff(path, comparison.base, comparison.target, selected).then(diff => {
       if (active) setPatch({ key: patchKey, diff, error: null });
     }).catch(error => { if (active) setPatch({ key: patchKey, diff: '', error: String(error) }); });
     return () => { active = false; };
-  }, [path, comparison, selected, patchKey]);
+  }, [preview, path, comparison, selected, patchKey]);
   return <Dialog title="提交代码对比" className="inspection-dialog commit-compare-dialog" onClose={onClose}>
     <div className="commit-compare-controls">
       <div><span>基准提交</span><code>{left.shortHash}</code><strong>{left.subject}</strong></div>
@@ -47,6 +54,11 @@ export function CommitCompareDialog({ path, base, target, onClose }: {
     <div className="inspection-body"><div className="inspection-files" aria-label="提交对比变化文件">
       {comparison?.files.map(file => <button key={file.path} className={selected === file.path ? 'active' : ''} aria-pressed={selected === file.path} onClick={() => setSelected(file.path)}>{file.path}<small>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.status}</small></button>)}
       {!comparison?.files.length && <div className="inspection-state">{loading ? '正在读取变化文件…' : current?.error ? '无法读取变化文件' : '两个提交的文件内容相同'}</div>}
-    </div><PatchView diff={!loading && comparison && patch?.key === patchKey ? patch.diff : ''} error={current?.error ?? (comparison && patch?.key === patchKey ? patch.error : null)} loading={loading || Boolean(comparison?.files.length && patch?.key !== patchKey)} /></div>
+    </div>
+      <div className="commit-file-preview">
+        {toggle && <MediaViewToolbar {...toggle} />}
+        {media ? <MediaDiff media={media} /> : <PatchView diff={!loading && comparison && patch?.key === patchKey ? patch.diff : ''} error={current?.error ?? (comparison && patch?.key === patchKey ? patch.error : null)} loading={loading || Boolean(comparison?.files.length && patch?.key !== patchKey)} />}
+      </div>
+    </div>
   </Dialog>;
 }

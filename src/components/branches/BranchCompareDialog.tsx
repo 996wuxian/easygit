@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { IconCloud, IconGitBranch } from '@tabler/icons-react';
 import { git, type GitBranch, type RevisionComparison } from '../../services/git';
 import { Dialog } from '../Dialog';
+import { MediaDiff, MediaViewToolbar } from '../diff/MediaDiff';
+import { useVersionPreview } from '../diff/useMediaDiff';
 import { PatchView } from '../diff/PatchView';
 import { SelectMenu } from '../SelectMenu';
 
@@ -36,12 +38,17 @@ export function BranchCompareDialog({ path, branches, onClose }: { path: string;
     } catch (reason) { if (request.current === token) setError(String(reason)); }
     finally { if (request.current === token) setLoading(false); }
   }
+  const entry = comparison?.files.find(file => file.path === selected);
+  const { media, toggle, preview } = useVersionPreview({ path, commit: comparison?.target ?? '', compareBase: comparison?.base }, {
+    originalPath: entry?.oldPath ?? selected, modifiedPath: selected, originalLabel: '基准版本', modifiedLabel: '目标版本',
+  }, Boolean(entry));
   useEffect(() => {
+    if (preview) return;
     if (!comparison || !selected) { setPatch({ diff: '', loading: false, error: null }); return; }
     let active = true; setPatch({ diff: '', loading: true, error: null });
     void git.comparisonDiff(path, comparison.base, comparison.target, selected).then(diff => { if (active) setPatch({ diff, loading: false, error: null }); }).catch(reason => { if (active) setPatch({ diff: '', loading: false, error: String(reason) }); });
     return () => { active = false; };
-  }, [path, comparison, selected]);
+  }, [preview, path, comparison, selected]);
   return <Dialog title="分支代码对比" className="inspection-dialog" onClose={onClose}>
     <p className="dialog-description">查看从基准分支到对比分支的文件与代码变化，保持当前工作区。结果以点击比较时的提交为准。</p>
     <div className="comparison-controls">
@@ -51,6 +58,11 @@ export function BranchCompareDialog({ path, branches, onClose }: { path: string;
     </div>
     {error && <p className="error-color" role="alert">{error}</p>}
     {comparison && <div className="inspection-meta"><code>{comparison.base.slice(0, 12)} → {comparison.target.slice(0, 12)}</code><span>{comparison.files.length} 个变化文件</span></div>}
-    <div className="inspection-body"><div className="inspection-files" aria-label="分支变化文件">{comparison?.files.map(file => <button key={file.path} className={selected === file.path ? 'active' : ''} aria-pressed={selected === file.path} onClick={() => setSelected(file.path)}>{file.path}<small>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.status}</small></button>)}{!comparison?.files.length && <div className="inspection-state">{comparison ? '两个分支没有文件差异' : '选择两个分支后点击比较'}</div>}</div><PatchView {...patch} loading={loading || patch.loading} /></div>
+    <div className="inspection-body"><div className="inspection-files" aria-label="分支变化文件">{comparison?.files.map(file => <button key={file.path} className={selected === file.path ? 'active' : ''} aria-pressed={selected === file.path} onClick={() => setSelected(file.path)}>{file.path}<small>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.status}</small></button>)}{!comparison?.files.length && <div className="inspection-state">{comparison ? '两个分支没有文件差异' : '选择两个分支后点击比较'}</div>}</div>
+      <div className="commit-file-preview">
+        {toggle && <MediaViewToolbar {...toggle} />}
+        {media ? <MediaDiff media={media} /> : <PatchView {...patch} loading={loading || patch.loading} />}
+      </div>
+    </div>
   </Dialog>;
 }

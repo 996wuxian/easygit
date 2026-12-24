@@ -36,7 +36,7 @@ fn validate_path(file: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn object_id(value: &str) -> Result<Option<String>, String> {
+pub(super) fn object_id(value: &str) -> Result<Option<String>, String> {
     if !matches!(value.len(), 40 | 64) || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("文件版本标识无效。".into());
     }

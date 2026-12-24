@@ -33,7 +33,7 @@ mod checkout_tests;
 pub mod file_history;
 mod history;
 mod media_diff;
-pub use media_diff::read_file_media;
+pub use media_diff::{read_commit_media, read_file_media, read_history_media, PreviewCopies};
 mod inspect;
 mod merge;
 mod merge_target;

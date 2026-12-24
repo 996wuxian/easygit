@@ -1,12 +1,15 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { EditorDocument } from './useFileEditor';
 import type { FileReference } from './referencePaths';
+import { FilePreview } from '../preview/FilePreview';
+import { mediaPreviewMime, useMediaVersions } from '../diff/useMediaDiff';
+import { MediaDiff } from '../diff/MediaDiff';
 import { svgPreviewUrl } from './imagePreview';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export function FileContent({ doc, blameHead, readOnly, onChange, onSave, onFollow, notify }: {
-  blameHead?: string | null;
+export function FileContent({ active = true, doc, blameHead, readOnly, onChange, onSave, onFollow, notify }: {
+  active?: boolean; blameHead?: string | null;
   doc: EditorDocument; readOnly: boolean; onChange: (content: string) => void; onSave: () => void;
   onFollow: (reference: FileReference) => void; notify?: (message: string, error?: boolean) => void;
 }) {
@@ -14,33 +17,27 @@ export function FileContent({ doc, blameHead, readOnly, onChange, onSave, onFoll
   const svgSourceAvailable = image?.mime === 'image/svg+xml' && doc.original.content !== null;
   const editableSvg = svgSourceAvailable && !doc.original.readOnly;
   const [source, setSource] = useState(Boolean(doc.target));
-  const [actualSize, setActualSize] = useState(false);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [dimensions, setDimensions] = useState<{ url: string; width: number; height: number } | null>(null);
+  const mime = mediaPreviewMime(doc.file);
+  const markdown = mime === 'text/markdown' && doc.original.content !== null;
+  const binary = !image && !markdown && !!mime;
+  const media = useMediaVersions({ path: doc.repository, before: null, after: null, workingFile: doc.file, revision: doc.original.revision }, {
+    originalPath: doc.file, modifiedPath: doc.file, originalLabel: '', modifiedLabel: '工作区',
+  }, active && binary);
   const url = useMemo(() => editableSvg ? svgPreviewUrl(doc.draft) : image?.dataUrl, [editableSvg, doc.draft, image?.dataUrl]);
   useEffect(() => { if (doc.target) setSource(true); }, [doc.target]);
-  const preview = Boolean(image && (!svgSourceAvailable || !source));
+  const switchable = markdown || svgSourceAvailable;
+  const preview = !source || !switchable;
+  if (binary) return <div className="file-content">{media && <MediaDiff media={media} single />}</div>;
   return <div className="file-content">
-    {image && <div className="file-content-toolbar">
-      {svgSourceAvailable ? <div className="file-view-mode" role="group" aria-label="SVG 查看方式">
+    {switchable && <div className="file-content-toolbar">
+      <div className="file-view-mode" role="group" aria-label={markdown ? 'Markdown 查看方式' : 'SVG 查看方式'}>
         <button type="button" aria-pressed={!source} onClick={() => setSource(false)}>预览</button>
         <button type="button" aria-pressed={source} onClick={() => setSource(true)}>源码</button>
-      </div> : <span>图片预览</span>}
-      {preview && <>
-        <span className="file-image-dimensions">{dimensions && dimensions.url === url ? `${dimensions.width} × ${dimensions.height} px` : ''}</span>
-        <div className="file-view-mode" role="group" aria-label="图片缩放">
-          <button type="button" aria-pressed={!actualSize} onClick={() => setActualSize(false)}>适应窗口</button>
-          <button type="button" aria-pressed={actualSize} onClick={() => setActualSize(true)}>原始尺寸</button>
-        </div>
-      </>}
+      </div>
     </div>}
-    {preview && url ? failedUrl === url ? <div className="files-message" role="alert">无法预览此图片，文件可能已损坏或格式不受支持。{svgSourceAvailable && '可以切换到源码查看。'}</div> :
-      <div className={`file-image-viewport${actualSize ? ' actual-size' : ''}`}>
-        <img key={url} src={url} alt={doc.file} onError={() => setFailedUrl(url)} onLoad={event => {
-          const img = event.currentTarget;
-          setDimensions({ url, width: img.naturalWidth, height: img.naturalHeight });
-        }} />
-      </div> : doc.original.content !== null ?
+    {preview && markdown ? <FilePreview file={doc.file} asset={{ mime: 'text/markdown', text: doc.draft, url: '' }} />
+      : preview && image && url ? <FilePreview key={url} file={doc.file} asset={{ url, mime: image.mime }} />
+      : doc.original.content !== null ?
       <Suspense fallback={<div className="files-message" role="status">正在加载编辑器…</div>}>
         <CodeEditor repository={doc.repository} file={doc.file} content={doc.draft} target={doc.target} readOnly={readOnly} onChange={onChange} onSave={onSave} onFollow={onFollow} notify={notify}
           original={doc.original} blameHead={blameHead} external={doc.external} />

@@ -53,14 +53,14 @@ export function FileEditorDialog({ editor, snapshot, busy, refreshKey, onOpen, o
           {editor.documents.map(item => {
             const active = item.key === doc?.key;
             return <div key={item.key} className="file-editor-document" hidden={!active}>
-              <FileContent doc={item} blameHead={active && !historyFile && !editor.confirming && !editor.loading ? snapshot.head : undefined} readOnly={!active || editor.saving || busy || conflicted || Boolean(item.original.readOnly)}
+              <FileContent active={active && !historyFile} doc={item} blameHead={active && !historyFile && !editor.confirming && !editor.loading ? snapshot.head : undefined} readOnly={!active || editor.saving || busy || conflicted || Boolean(item.original.readOnly)}
                 onChange={draft => editor.change(draft, item.key)} onSave={() => { if (active && canSave) void editor.save(); }}
                 onFollow={reference => { void editor.openRelated(reference, item.key, onOpen); }} notify={notify} />
             </div>;
           })}
           <footer className="file-editor-footer"><span>{image ? `${image.mime === 'image/svg+xml' ? 'SVG' : image.mime.split('/')[1].toUpperCase()} · ${imageSizeLabel(image.size)}` : doc ? (doc.original.content !== null ? `${doc.original.bom ? 'UTF-8 BOM' : 'UTF-8'} · ${lineEndingLabel(doc.original.lineEnding)}` : '只读文件') : '工作区文件'}</span>
             {doc?.original.content && !image && <span>悬停或点击行号查看作者</span>}
-            {doc && /\.(vue|html?|[cm]?[jt]s|[jt]sx)$/i.test(doc.file) && doc.original.content !== null && <span>Ctrl + 单击跳转文件引用</span>}<span>{editor.dirty ? '修改尚未写入磁盘' : image && doc?.original.content === null ? (doc.original.reason ?? '图片仅供预览') : readOnlyDoc && doc?.original.content !== null ? '仅供只读查看，请使用外部编辑器修改' : '保存后可在工作区查看差异并暂存'}</span></footer>
+            {doc && /\.(vue|html?|[cm]?[jt]s|[jt]sx)$/i.test(doc.file) && doc.original.content !== null && <span>Ctrl + 单击跳转文件引用</span>}<span>{editor.dirty ? '修改尚未写入磁盘' : doc?.original.content === null ? '只读预览' : readOnlyDoc && doc?.original.content !== null ? '仅供只读查看，请使用外部编辑器修改' : '保存后可在工作区查看差异并暂存'}</span></footer>
         </section>
   </div></>;
   return <>

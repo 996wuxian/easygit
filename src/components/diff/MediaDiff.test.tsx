@@ -3,6 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyRepository, git, type GitFile } from '../../services/git';
+import { FileContent } from '../files/FileContent';
+import { FileHistory } from '../files/FileHistory';
+import { CommitCompareDialog } from '../commits/CommitCompareDialog';
 import { DiffPanel } from './DiffPanel';
 
 const bytes = new Uint8Array([1, 2, 3]).buffer;
@@ -41,6 +44,43 @@ afterEach(async () => {
 });
 
 describe('媒体差异预览', () => {
+  it('项目文件只加载工作区视频，隐藏标签页时释放播放地址', async () => {
+    const doc = { repository: 'repo', file: 'demo.MP4', key: 1, draft: '',
+      original: { content: null, lineEnding: 'lf' as const, bom: false, revision: 'r1', reason: null } };
+    const view = (active: boolean) => <FileContent active={active} doc={doc} readOnly onChange={vi.fn()} onSave={vi.fn()} onFollow={vi.fn()} />;
+    await act(async () => root.render(view(true)));
+    expect(git.fileMedia).toHaveBeenCalledExactlyOnceWith('repo', 'demo.MP4', false, false);
+    expect(host.querySelector('video')?.controls).toBe(true);
+    await act(async () => root.render(view(false)));
+    expect(host.querySelector('video')).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:media-1');
+  });
+
+  it('历史记录读取两个历史对象，完整文件只展示所选版本', async () => {
+    const snapshot = { ...emptyRepository(), path: 'repo', head: 'head' };
+    const file = 'voice.mp3';
+    vi.spyOn(git, 'fileHistory').mockResolvedValue({ more: false, entries: [{
+      hash: 'abc', author: 'QA', subject: 'edit', date: '2026-01-01', path: file, oldPath: null,
+      status: 'M', before: 'previous', after: 'current', added: null, removed: null,
+    }] });
+    const read = vi.spyOn(git, 'historyMedia').mockResolvedValue(bytes);
+    await act(async () => root.render(<FileHistory snapshot={snapshot} file={file} />));
+    expect(read.mock.calls).toEqual([['repo', 'previous'], ['repo', 'current']]);
+    expect(host.querySelectorAll('audio')).toHaveLength(2);
+    await click('完整文件');
+    expect(host.querySelectorAll('audio')).toHaveLength(1);
+    expect(git.fileMedia).not.toHaveBeenCalled();
+  });
+
+  it('跨提交比较读取明确的基准版本，避免回退到第一父提交', async () => {
+    const base = { hash: 'abc', shortHash: 'a', author: 'QA', subject: 'base', date: '2026-01-01', refs: [], parents: [], local: true, remote: true };
+    vi.spyOn(git, 'compareCommits').mockResolvedValue({ base: 'abc', target: 'def', files: [{ path: 'test.webp', oldPath: null, status: 'M' }] });
+    const read = vi.spyOn(git, 'commitMedia').mockResolvedValue(bytes);
+    await act(async () => root.render(<CommitCompareDialog path="repo" base={base} target={{ ...base, hash: 'def' }} onClose={vi.fn()} />));
+    expect(read).toHaveBeenCalledWith('repo', 'def', 'test.webp', true, 'abc');
+    expect(host.querySelectorAll('img')).toHaveLength(2);
+  });
+
   it('新增图片和删除的 GIF 只显示存在的版本，并释放切换前的预览地址', async () => {
     const load = vi.mocked(git.fileMedia);
     load.mockImplementation(async (_path, file, _staged, original) =>

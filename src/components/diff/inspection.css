@@ -2,6 +2,7 @@
 .inspection-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--text-sm, 13px); color: var(--text-muted); margin: 12px 0; }
 .inspection-meta code { overflow-wrap: anywhere; }
 .inspection-body { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: min(60vh, 580px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); overflow: hidden; }
+.commit-file-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .inspection-files { overflow: auto; border-right: 1px solid var(--border); padding: 8px; }
 .inspection-files button { display: block; width: 100%; text-align: left; padding: 9px 10px; border: 0; border-radius: var(--radius-xs, 6px); background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm, 13px); overflow-wrap: anywhere; cursor: pointer; }
 .inspection-files button:hover, .inspection-files button.active { background: var(--bg-card-hover); color: var(--primary); }

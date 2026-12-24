@@ -144,6 +144,14 @@ export const git = {
     return invokeCommand<MergeResult>('merge_branches', { path, request: { source, target, sourceRemote, targetRemote, sourceHead, targetHead, localTarget, localTargetHead } });
   },
   commitFiles: (path: string, commit: string) => invokeCommand<string[]>('read_commit_files', { path, commit }),
+  historyMedia: async (path: string, oid: string): Promise<ArrayBuffer> => {
+    const bytes = await invokeCommand<ArrayBuffer | number[]>('read_history_media', { path, oid });
+    return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
+  },
+  commitMedia: async (path: string, commit: string, file: string, original: boolean, compareBase?: string): Promise<ArrayBuffer> => {
+    const bytes = await invokeCommand<ArrayBuffer | number[]>('read_commit_media', { path, commit, file, original, compareBase });
+    return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
+  },
   commitDiff: (path: string, commit: string, file: string) => invokeCommand<string>('read_commit_diff', { path, commit, file }),
   history: (path: string, query: HistoryQuery) => invokeCommand<HistoryPage>('read_history_page', { path, query }),
   fileHistory: (path: string, file: string, limit: number) =>

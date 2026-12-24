@@ -81,7 +81,11 @@ fn parse_files(bytes: &[u8]) -> Result<Vec<RevisionFile>, String> {
     Ok(files)
 }
 
-fn files(root: &Path, base: Option<&str>, target: &str) -> Result<Vec<RevisionFile>, String> {
+pub(super) fn files(
+    root: &Path,
+    base: Option<&str>,
+    target: &str,
+) -> Result<Vec<RevisionFile>, String> {
     let args = match base {
         Some(base) => vec![
             "diff",

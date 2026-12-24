@@ -253,6 +253,44 @@ async fn read_file_comparison(
 }
 
 #[tauri::command]
+async fn read_commit_media(
+    path: String,
+    commit: String,
+    file: String,
+    original: bool,
+    compare_base: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    blocking(move || {
+        git::read_commit_media(&path, &commit, &file, original, compare_base.as_deref())
+    })
+    .await
+    .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn read_history_media(path: String, oid: String) -> Result<tauri::ipc::Response, String> {
+    blocking(move || git::read_history_media(&path, &oid))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+fn open_preview_copy(
+    request: tauri::ipc::Request<'_>,
+    copies: tauri::State<'_, git::PreviewCopies>,
+) -> Result<(), String> {
+    let extension = request
+        .headers()
+        .get("x-preview-extension")
+        .and_then(|value| value.to_str().ok())
+        .ok_or("缺少文件格式。")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("无效的文件内容。".into());
+    };
+    copies.open(extension, bytes)
+}
+
+#[tauri::command]
 async fn read_file_media(
     path: String,
     file: String,
@@ -604,6 +642,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(updates::UpdateState::default())
         .manage(git::FileSearchState::default())
+        .manage(git::PreviewCopies::default())
         .manage(git::CloneState::default())
         .manage(BlameRequests::default())
         .setup(|app| {
@@ -666,6 +705,9 @@ pub fn run() {
             cancel_file_blame,
             read_file_comparison,
             read_file_media,
+            read_commit_media,
+            read_history_media,
+            open_preview_copy,
             read_staged_diff,
             generate_commit_message,
             stage_files,

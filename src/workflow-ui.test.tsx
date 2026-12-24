@@ -46,6 +46,27 @@ async function change(element: HTMLInputElement | HTMLSelectElement, value: stri
 }
 
 describe('Git 工作流界面', () => {
+  it('提交详情预览新增 WebP，切换 SVG 可查看源码并释放图片', async () => {
+    vi.spyOn(git, 'commitFiles').mockResolvedValue(['printer.webp', 'icon.svg']);
+    const diff = vi.spyOn(git, 'commitDiff').mockResolvedValue(patch('svg-source'));
+    const media = vi.spyOn(git, 'commitMedia').mockImplementation(async (_, __, file, original) =>
+      new ArrayBuffer(file === 'printer.webp' && original ? 0 : 12));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    await render(<CommitDetailsDialog path={snapshot.path} commit={commit} status="已同步" notify={vi.fn()} onClose={vi.fn()} />);
+    expect(media).toHaveBeenCalledWith(snapshot.path, hash, 'printer.webp', false);
+    expect(host.querySelectorAll('.media-diff img')).toHaveLength(1);
+    expect(host.querySelector('.media-diff img')?.getAttribute('alt')).toContain('新增');
+    expect(diff).not.toHaveBeenCalled();
+    await click('icon.svg');
+    expect(revoke).toHaveBeenCalledWith('blob:preview');
+    expect(host.querySelectorAll('.media-diff img')).toHaveLength(2);
+    await click('查看源码差异');
+    expect(host.textContent).toContain('svg-source');
+    await click('返回媒体预览');
+    expect(host.querySelectorAll('.media-diff img')).toHaveLength(2);
+  });
+
   it('切换提交文件后忽略先前文件的迟到差异，预览始终只读', async () => {
     vi.spyOn(git, 'commitFiles').mockResolvedValue(['first.ts', 'second.ts']);
     const old = deferred<string>();

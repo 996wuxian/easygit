@@ -1,6 +1,8 @@
 import { Fragment, lazy, Suspense, useEffect, useState } from 'react';
 import { IconArrowLeft, IconGitBranch, IconGitCompare, IconHistory, IconSearch, IconX } from '@tabler/icons-react';
 import { git, type FileComparison, type FileHistoryEntry, type FileHistoryPage, type RepositorySnapshot } from '../../services/git';
+import { MediaDiff, MediaViewToolbar } from '../diff/MediaDiff';
+import { mediaPreviewMime, useVersionPreview } from '../diff/useMediaDiff';
 import { SplitDiff } from '../diff/SplitDiff';
 import '../diff/diff.css';
 import './fileHistory.css';
@@ -27,6 +29,7 @@ function HistoryBrowser({ snapshot, file, dirty, onBack }: Props) {
   const [selection, setSelection] = useState('');
   const [pinned, setPinned] = useState('');
   const [mode, setMode] = useState<Mode>('change');
+  const mediaFile = Boolean(mediaPreviewMime(file));
   const working = snapshot.files.some(item => item.path === file);
   useEffect(() => {
     let live = true;
@@ -101,12 +104,12 @@ function HistoryBrowser({ snapshot, file, dirty, onBack }: Props) {
             ? <button className="text-button fh-more" onClick={() => setLimit(limit + pageSize)}>加载更早的提交</button>
             : <p className="fh-message">已显示最近 5000 条记录</p>)}
         </div>
-        <footer>单击看变更 · 双击看完整源码</footer>
+        <footer>单击看变更 · 双击看{mediaFile ? '完整文件' : '完整源码'}</footer>
       </aside>
       <section className="fh-detail" aria-label="历史版本详情">
         {current && <div className="fh-toolbar">
           <div className="fh-modes">
-            {([['change', '本次变更'], ['source', '完整源码'], ['working', '对比工作区']] as const).map(([value, label]) =>
+            {([['change', '本次变更'], ['source', mediaFile ? '完整文件' : '完整源码'], ['working', '对比工作区']] as const).map(([value, label]) =>
               <button key={value} aria-pressed={!base && view === value} title={value === 'working' ? '与磁盘上的工作区文件对比' : label}
                 onClick={() => { setPinned(''); select(current, value); }}>{label}</button>)}
           </div>
@@ -133,10 +136,12 @@ function VersionPreview({ path, base, target, workingFile, source, ...labels }: 
   path: string; base: string | null; target: string | null; workingFile: string | null; source: boolean;
   originalLabel: string; modifiedLabel: string; originalPath: string; modifiedPath: string;
 }) {
+  const { media, preview, toggle } = useVersionPreview({ path, before: source ? null : base, after: target, workingFile }, labels);
   const [result, setResult] = useState<FileComparison>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (preview) return;
     let live = true;
     setError('');
     git.fileHistoryComparison(path, base, target, workingFile).then(data => {
@@ -145,15 +150,18 @@ function VersionPreview({ path, base, target, workingFile, source, ...labels }: 
       if (live) setError(String(reason));
     });
     return () => { live = false; };
-  }, [path, base, target, workingFile, retry]);
-  if (error) return <p className="fh-message" role="alert">{error}<button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button></p>;
+  }, [path, base, target, workingFile, retry, preview]);
+  const toolbar = toggle && <MediaViewToolbar {...toggle} />;
+  if (media) return <>{toolbar}<MediaDiff media={media} single={source} /></>;
+  if (error) return <>{toolbar}<p className="fh-message" role="alert">{error}<button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button></p></>;
   if (!result) return <p className="fh-message" role="status">正在读取版本…</p>;
-  if (result.binary) return <p className="fh-message">二进制或非 UTF-8 文件，无法展示文本内容。</p>;
+  if (result.binary) return <>{toolbar}<p className="fh-message">二进制或非 UTF-8 文件，无法展示文本内容。</p></>;
   if (source) return !result.modifiedExists ? <p className="fh-message">此版本已删除该文件。</p> :
-    <Suspense fallback={<p className="fh-message">正在加载源码…</p>}>
+    <>{toolbar}<Suspense fallback={<p className="fh-message">正在加载源码…</p>}>
       <CodeEditor repository={path} file={labels.modifiedPath} content={result.unchanged ?? ''} readOnly onChange={() => {}} onSave={() => {}} onFollow={() => {}} />
-    </Suspense>;
+    </Suspense></>;
   return <>
+    {toolbar}
     {result.unchanged !== null && result.originalExists === result.modifiedExists && <div className="fh-note">两个版本的文件内容相同</div>}
     <SplitDiff interactive startAtFirstChange comparison={result} {...labels} />
   </>;

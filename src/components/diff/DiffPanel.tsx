@@ -10,7 +10,7 @@ import { DiffFileNavigation } from './DiffNavigation';
 import { FileHistorySidebar, formatHistoryDate, shortCommitHash } from './FileHistorySidebar';
 import { createBlameLookup } from './LineBlame';
 import { MediaDiff, MediaViewToolbar } from './MediaDiff';
-import { diffVersions, mediaPreviewMime, useMediaDiff } from './useMediaDiff';
+import { hasPreviewSource, useHistoryPreview, diffVersions, mediaPreviewMime, useMediaDiff } from './useMediaDiff';
 import '../panels.css';
 
 type DiffState = { key: string; status: 'loading' | 'ready' | 'refreshing' | 'error'; diff?: string; error?: string };
@@ -55,6 +55,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
   const requestKey = JSON.stringify([snapshot.path, selected, staged]);
   const activeCommit = selected && selectedHistory?.scope === requestKey ? selectedHistory.entry : null;
   const viewingHistory = Boolean(activeCommit);
+  const historyPreview = useHistoryPreview(snapshot.path, activeCommit, !expanded);
   const commitRequestKey = activeCommit ? JSON.stringify([snapshot.path, activeCommit.hash, activeCommit.path]) : null;
   const blameKey = JSON.stringify([requestKey, snapshot.head]);
   const selectedFile = snapshot.files.find(file => file.path === selected);
@@ -62,7 +63,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
   const mimes = [mediaPreviewMime(versions.originalPath), mediaPreviewMime(versions.modifiedPath)];
   const preview = mimes.some(Boolean) && sourceKey !== requestKey;
   const media = useMediaDiff(snapshot, staged, versions, preview);
-  const mediaSwitch = mimes.includes('image/svg+xml') ? {
+  const mediaSwitch = mimes.some(hasPreviewSource) ? {
     preview, toggle: () => setSourceKey(preview ? requestKey : null),
   } : undefined;
   useEffect(() => {
@@ -80,7 +81,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
     return () => { cancelled = true; };
   }, [snapshot, selected, staged, requestKey, preview]);
   useEffect(() => {
-    if (!activeCommit || !commitRequestKey || expanded) return;
+    if (historyPreview.preview || !activeCommit || !commitRequestKey || expanded) return;
     let cancelled = false;
     setCommitPatch({ key: commitRequestKey, status: 'loading' });
     void git.commitDiff(snapshot.path, activeCommit.hash, activeCommit.path).then(diff => {
@@ -89,7 +90,9 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
       if (!cancelled) setCommitPatch({ key: commitRequestKey, status: 'error', error: String(error) });
     });
     return () => { cancelled = true; };
-  }, [snapshot.path, activeCommit, commitRequestKey, expanded]);
+  }, [historyPreview.preview, snapshot.path, activeCommit, commitRequestKey, expanded]);
+  const visibleMedia = viewingHistory ? historyPreview.media : media;
+  const visibleSwitch = viewingHistory ? historyPreview.toggle : mediaSwitch;
   useEffect(() => {
     if (!snapshot.path || !selected || preview) { setBlameResult(null); return; }
     let cancelled = false;
@@ -135,11 +138,11 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
   const activeShowLoading = viewingHistory ? historyLoading && !historyHasResult && !historyError : showLoading;
   const activeCombined = viewingHistory ? isCombinedDiff(historyDiff) : combined;
   const { added, removed } = viewingHistory ? historyStats : liveStats;
-  const showingLiveMedia = Boolean(media && !viewingHistory);
+  const showingPreview = Boolean(visibleMedia);
 
   useEffect(() => {
-    onSummaryChange?.({ added, removed, combined: activeCombined, diff: activeDiff, media: viewingHistory ? false : preview });
-  }, [added, removed, activeCombined, activeDiff, viewingHistory, preview, onSummaryChange]);
+    onSummaryChange?.({ added, removed, combined: activeCombined, diff: activeDiff, media: showingPreview });
+  }, [added, removed, activeCombined, activeDiff, showingPreview, onSummaryChange]);
   const files = snapshot.files.filter(file => staged ? file.staged : file.unstaged || file.untracked || file.conflicted);
   const discardBlock = !viewingHistory && selected && !staged && hasResult && selectedFile?.unstaged && !selectedFile.conflicted && selectedFile.worktreeStatus !== 'R'
     ? (block: DiffBlock) => actions.onDiscardBlock(selected, block) : undefined;
@@ -152,7 +155,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
         <div className="segmented"><button className={!viewingHistory && !staged ? 'active' : ''} onClick={() => { setSelectedHistory(null); onStagedChange(false); }}>工作区</button><button className={!viewingHistory && staged ? 'active' : ''} onClick={() => { setSelectedHistory(null); onStagedChange(true); }}>暂存区</button></div>
         <div className="diff-file-path"><IconFileCode size={14} aria-hidden="true" /><span className="diff-file-name" title={selected ?? '选择一个文件以查看更改'}>{selected ? selected.split('/').pop() : '选择文件'}</span><DiffFileNavigation files={files} selected={selected} onSelect={onSelectFile} /></div>
       </div>
-      <div className="diff-tools">{!showingLiveMedia && <>{!activeCombined && <><span className="diff-add">+{added}</span><span className="diff-remove">−{removed}</span></>}<i /><button className={`icon-button ${wrap ? 'active' : ''}`} aria-label="切换代码自动换行" title="自动换行" onClick={() => setWrap(!wrap)}><IconTextWrap size={16} /></button><button className="icon-button" disabled={!activeDiff} title="复制 diff" aria-label="复制 diff" onClick={() => { void navigator.clipboard.writeText(activeDiff).then(() => notify('Diff 已复制')).catch(() => notify('无法访问剪贴板', true)); }}><IconCopy size={16} /></button></>}<button className={`icon-button ${historyOpen ? 'active' : ''}`} aria-pressed={historyOpen} aria-label="文件历史" title="查看当前文件的历史改动" disabled={!selected} onClick={() => setHistoryOpen(!historyOpen)}><IconHistory size={16} /></button><button className="icon-button" aria-label={media ? '展开媒体预览' : '展开代码差异'} title={media ? '全屏媒体预览' : '全屏左右比对'} disabled={!selected} onClick={() => setExpanded(true)}><IconColumns2 size={16} /></button></div>
+      <div className="diff-tools">{!showingPreview && <>{!activeCombined && <><span className="diff-add">+{added}</span><span className="diff-remove">−{removed}</span></>}<i /><button className={`icon-button ${wrap ? 'active' : ''}`} aria-label="切换代码自动换行" title="自动换行" onClick={() => setWrap(!wrap)}><IconTextWrap size={16} /></button><button className="icon-button" disabled={!activeDiff} title="复制 diff" aria-label="复制 diff" onClick={() => { void navigator.clipboard.writeText(activeDiff).then(() => notify('Diff 已复制')).catch(() => notify('无法访问剪贴板', true)); }}><IconCopy size={16} /></button></>}<button className={`icon-button ${historyOpen ? 'active' : ''}`} aria-pressed={historyOpen} aria-label="文件历史" title="查看当前文件的历史改动" disabled={!selected} onClick={() => setHistoryOpen(!historyOpen)}><IconHistory size={16} /></button><button className="icon-button" aria-label={media ? '展开媒体预览' : '展开代码差异'} title={media ? '全屏媒体预览' : '全屏左右比对'} disabled={!selected} onClick={() => setExpanded(true)}><IconColumns2 size={16} /></button></div>
     </div>}
     {activeCommit && !expanded && <div className="diff-file-actions diff-history-banner">
       <div className="diff-history-banner-info">
@@ -167,7 +170,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
       </div>
     </div>}
     {!viewingHistory && selectedFile?.conflicted && !expanded && <DiffFileActions {...actions} file={selectedFile} staged={staged} />}
-    {!viewingHistory && mediaSwitch && !expanded && <MediaViewToolbar {...mediaSwitch} />}
+    {visibleSwitch && !expanded && <MediaViewToolbar {...visibleSwitch} />}
     <div className="diff-panel-body">
       {historyOpen && selected && !expanded && <FileHistorySidebar
         repository={snapshot.path}
@@ -181,7 +184,7 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
         onClose={() => setHistoryOpen(false)}
       />}
       <div className="diff-panel-main">
-        {showingLiveMedia && media ? !expanded && <MediaDiff media={media} /> : <div className={`code-scroll diff-code-scroll ${wrap ? 'wrap-code' : ''}`} aria-label="文件差异" aria-busy={activeLoading}>
+        {visibleMedia ? !expanded && <MediaDiff media={visibleMedia} /> : <div className={`code-scroll diff-code-scroll ${wrap ? 'wrap-code' : ''}`} aria-label="文件差异" aria-busy={activeLoading}>
           {activeShowLoading ? <div className="diff-empty"><IconLoader2 size={24} className="spin" /><span>{viewingHistory ? '正在读取历史差异…' : '正在读取差异…'}</span></div> : activeError && !activeHasResult ? <div className="diff-empty"><IconX size={24} /><span>{activeError}</span></div> : !selected || !activeDiff ? <div className="diff-empty"><IconCode size={30} stroke={1.3} /><strong>{selected ? '没有差异' : '选择一个文件'}</strong><span>{viewingHistory ? '该提交没有此文件的文本差异。' : selected ? '可切换到工作区或暂存区查看更改。' : '从左侧文件列表查看更改。'}</span></div> : <UnifiedDiff interactive key={viewKey} diff={activeDiff} blame={viewingHistory ? undefined : blame} onDiscardBlock={discardBlock} discardBlockDisabled={actions.busy || Boolean(activeError)} />}
         </div>}
       </div>
