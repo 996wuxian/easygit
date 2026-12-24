@@ -19,7 +19,8 @@
 .file-search-summary small { font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums; }
 .file-search-results { position: relative; }
 .file-search-row { position: absolute; left: 0; right: 0; padding-bottom: 4px; }
-.file-search-result { display: flex; flex-direction: column; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 6px 9px; border-radius: var(--radius-sm, 8px); color: var(--text); text-align: left; }
+.file-search-result { display: flex; flex-direction: column; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 0 9px; border-radius: var(--radius-sm, 8px); color: var(--text); text-align: left; }
+.file-search-result > span { flex-shrink: 0; }
 .file-search-result:hover { background: var(--bg-soft); }
 .file-search-result.selected { background: var(--primary-soft); }
 .file-search-name { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
