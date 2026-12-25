@@ -503,8 +503,24 @@ async fn pull_repository(path: String) -> Result<git::PullResult, String> {
 }
 
 #[tauri::command]
-async fn push_repository(path: String) -> Result<RepositorySnapshot, String> {
-    blocking(move || git::push_repository(&path)).await
+async fn push_repository(
+    state: tauri::State<'_, git::PushState>,
+    path: String,
+    on_progress: tauri::ipc::Channel<git::RemoteProgress>,
+) -> Result<RepositorySnapshot, String> {
+    let push_state = state.inner().clone();
+    blocking(move || {
+        git::push_repository_managed(&push_state, &path, |update| {
+            let _ = on_progress.send(update);
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cancel_push(state: tauri::State<'_, git::PushState>, path: String) -> Result<(), String> {
+    let push_state = state.inner().clone();
+    blocking(move || push_state.cancel(&path)).await
 }
 
 #[tauri::command]
@@ -644,6 +660,7 @@ pub fn run() {
         .manage(git::FileSearchState::default())
         .manage(git::PreviewCopies::default())
         .manage(git::CloneState::default())
+        .manage(git::PushState::default())
         .manage(BlameRequests::default())
         .setup(|app| {
             tray::setup(app)?;
@@ -726,6 +743,7 @@ pub fn run() {
             fetch_repository,
             pull_repository,
             push_repository,
+            cancel_push,
             preview_merge,
             merge_branches,
             read_commit_files

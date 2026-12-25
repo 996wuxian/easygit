@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCheckoutError, formatFetchError, formatStageError, gitErrorMessage } from './gitErrors';
+import { formatCheckoutError, formatFetchError, formatPushError, formatStageError, gitErrorMessage } from './gitErrors';
 
 describe('暂存失败的中文提示', () => {
   it.each(["sites/easygit-launch/", "宣传站/项目 launch/", "site's launch/"])('解释未检出提交的嵌套仓库并保留路径：%s', path => {
@@ -68,5 +68,19 @@ describe('切换分支失败的中文提示', () => {
 
   it('保留已有中文提示和其他错误信息', () => {
     for (const message of ['请先解决冲突文件。', 'fatal: invalid reference: missing']) expect(formatCheckoutError(new Error(message))).toBe(message);
+  });
+});
+
+describe('推送失败的中文提示', () => {
+  it.each([
+    ['! [rejected] main -> main (non-fast-forward)\nerror: failed to push some refs\nhint: Updates were rejected because the tip of your current branch is behind', '远程仓库有新的提交'],
+    ['remote: error: GH001: Large files detected.', '超过远程仓库体积限制的大文件'],
+    ['! [remote rejected] main -> main (protected branch hook declined)', '目标分支可能受保护'],
+    ['Host key verification failed.\nfatal: Could not read from remote repository.', '远程主机密钥验证失败'],
+    ['Git 远程操作长时间无响应，已停止本次任务。（无响应上限 120 秒）\n最后状态：Writing objects: 46%', '远程连接长时间无响应'],
+    ['ssh: connect to host github.com port 22: Connection timed out', '连接远程服务器超时'],
+    ['已取消推送。', '已取消推送'],
+  ])('为 %s 提供对应中文说明', (raw, expected) => {
+    expect(formatPushError(raw)).toContain(expected);
   });
 });

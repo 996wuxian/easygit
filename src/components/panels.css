@@ -42,6 +42,10 @@
 
 .commit-form { flex-shrink: 0; padding: 11px 14px 12px; border-top: 1px solid var(--border); background: var(--bg-soft); }
 .commit-form > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.push-progress-bar { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; padding: 6px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-card); color: var(--text-muted); font-size: var(--text-xs, 12px); }
+.push-progress-bar > svg { flex-shrink: 0; color: var(--primary); }
+.push-progress-bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.push-cancel-button { flex-shrink: 0; padding: 2px 6px; font-size: var(--text-xs, 12px); }
 .commit-composer { display: flex; align-items: stretch; gap: 8px; }
 .commit-form textarea { display: block; flex: 1; min-width: 0; width: auto; height: 36px; min-height: 36px; max-height: 148px; resize: none; overflow-y: auto; padding: 7px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm, 8px); background: var(--bg-card); color: var(--text); font-size: var(--text-sm, 13px); line-height: 20px; }
 .commit-composer.expanded textarea { min-height: 78px; padding: 9px 11px; line-height: 1.55; }

@@ -57,6 +57,7 @@ export interface RepositorySnapshot {
 export interface PullResult { snapshot: RepositorySnapshot; conflicted: boolean; error: string | null }
 export interface BootstrapResult { gitAvailable: boolean; gitVersion: string | null; error: string | null }
 export interface CloneProgress { phase: string; percent: number | null }
+export interface RemoteProgress { phase: string; percent: number | null; detail: string | null }
 export type NewRepositoryRequest = { kind: 'clone'; id: string; url: string; parent: string; name: string } | { kind: 'init'; path: string; branch: string };
 export interface GitRemote { name: string; fetchUrls: string[]; pushUrls: string[] }
 export interface RemoteRequest { name: string; url: string | null; expected: GitRemote | null }
@@ -137,7 +138,13 @@ export const git = {
   manageBranch: (path: string, request: BranchRequest) => invokeCommand<RepositorySnapshot>('manage_branch', { path, request }),
   fetch: (path: string) => invokeCommand<RepositorySnapshot>('fetch_repository', { path }),
   pull: (path: string) => invokeCommand<PullResult>('pull_repository', { path }),
-  push: (path: string) => invokeCommand<RepositorySnapshot>('push_repository', { path }),
+  push: async (path: string, onProgress?: (update: RemoteProgress) => void) => {
+    const { Channel } = await import('@tauri-apps/api/core');
+    const progress = new Channel<RemoteProgress>();
+    if (onProgress) progress.onmessage = onProgress;
+    return invokeCommand<RepositorySnapshot>('push_repository', { path, onProgress: progress });
+  },
+  cancelPush: (path: string) => invokeCommand<void>('cancel_push', { path }),
   previewMerge: (path: string, source: string, target: string, sourceRemote = false, targetRemote = false) => invokeCommand<MergePreview>('preview_merge', { path, source, target, sourceRemote, targetRemote }),
   mergeBranches: (path: string, preview: MergePreview) => {
     const { source, target, sourceRemote, targetRemote, sourceHead, targetHead, localTarget, localTargetHead } = preview;

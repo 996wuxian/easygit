@@ -10,7 +10,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
 };
 
 #[derive(Clone, Default)]
@@ -155,42 +154,50 @@ pub fn clone_repository(
         .map_err(|e| format!("无法创建克隆目录：{e}"))?;
     let checkout = staging.path().join("repository");
     let mut process = command(None);
+    super::configure_network_command(None, &mut process);
     process
         .args(["-c", "core.hooksPath=", "clone", "--progress", "--", url])
         .arg("repository")
-        .current_dir(staging.path())
-        .env("LC_ALL", "C")
-        .env("LANG", "C");
+        .current_dir(staging.path());
     progress(CloneProgress {
         phase: "正在连接仓库".into(),
         percent: None,
     });
     let mut pending = String::new();
     let mut last = None;
-    let result = crate::process::output_with_progress(
-        &mut process,
-        Duration::from_secs(30 * 60),
-        &task.cancelled,
-        &mut |bytes| {
-            pending.push_str(&String::from_utf8_lossy(bytes));
-            while let Some(index) = pending.find(['\r', '\n']) {
-                let line: String = pending.drain(..=index).collect();
-                if let Some(update) = progress_line(line.trim()) {
-                    if last.as_ref() != Some(&update) {
-                        progress(update.clone());
-                        last = Some(update);
-                    }
+    let mut observer = |bytes: &[u8]| {
+        pending.push_str(&String::from_utf8_lossy(bytes));
+        while let Some(index) = pending.find(['\r', '\n']) {
+            let line: String = pending.drain(..=index).collect();
+            if let Some(update) = progress_line(line.trim()) {
+                if last.as_ref() != Some(&update) {
+                    progress(update.clone());
+                    last = Some(update);
                 }
             }
-            if pending.len() > 8192 {
-                pending.clear();
-            }
-        },
+        }
+        if pending.len() > 8192 {
+            pending.clear();
+        }
+    };
+    let result = crate::process::output_with_network_progress(
+        &mut process,
+        super::NETWORK_TOTAL_TIMEOUT,
+        super::NETWORK_IDLE_TIMEOUT,
+        Some(&task.cancelled),
+        Some(&mut observer),
     )
     .map_err(|e| match e.kind() {
         std::io::ErrorKind::Interrupted => "克隆已取消，可以重新尝试。".into(),
         std::io::ErrorKind::NotFound => "未找到 Git，请安装 Git 并确认已加入 PATH。".into(),
-        std::io::ErrorKind::TimedOut => "克隆超过 30 分钟，已停止。请检查网络后重试。".into(),
+        std::io::ErrorKind::TimedOut => {
+            let message = e.to_string();
+            if message.contains("长时间无响应") {
+                "克隆长时间无响应，已停止。请检查网络、VPN 或代理设置后重试。".into()
+            } else {
+                "克隆超过 30 分钟，已停止。请检查网络后重试。".into()
+            }
+        }
         _ => format!("无法完成克隆：{e}"),
     })?;
     if !result.status.success() {

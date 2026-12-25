@@ -15,7 +15,7 @@ interface ChangesProps {
   onStage: (paths: string[]) => void; onUnstage: (paths: string[]) => void;
   onDiscard: (paths: string[], scope: 'file' | 'all' | 'selection') => void;
   onResolveConflict: (file: string) => void; onCommit: (message: string) => Promise<boolean>;
-  canPush: boolean; pushTitle: string; onPush: () => void;
+  canPush: boolean; pushTitle: string; onPush: () => void; onCancelPush?: () => void;
   onGenerateCommitMessage: () => void; generatingCommitMessage: boolean; busy: boolean;
   activeOperation?: RepositoryTask | null;
   notify?: (message: string, error?: boolean) => void;
@@ -25,7 +25,7 @@ const COMPACT_TEXTAREA_HEIGHT = 36;
 const EXPANDED_TEXTAREA_HEIGHT = 78;
 const MAX_TEXTAREA_HEIGHT = 148;
 
-export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onHistory, onResolveConflict, onCommit, canPush, pushTitle, onPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation, notify }: ChangesProps) {
+export function ChangesPanel({ snapshot, message, onMessageChange, selected, selectedStaged, filter = '', onSelect, onStage, onUnstage, onDiscard, onHistory, onResolveConflict, onCommit, canPush, pushTitle, onPush, onCancelPush, onGenerateCommitMessage, generatingCommitMessage, busy, activeOperation, notify }: ChangesProps) {
   const [collapsedGroups, setCollapsedGroups] = useState({ pending: false, staged: false });
   const [selection, setSelection] = useState<{ staged: boolean; paths: string[] }>({ staged: false, paths: [] });
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
@@ -176,6 +176,17 @@ export function ChangesPanel({ snapshot, message, onMessageChange, selected, sel
     </div>
     <div className="commit-form">
       <label htmlFor="commit-message">提交信息</label>
+      {pushing && (
+        <div className="push-progress-bar" role="status">
+          <IconLoader2 size={14} className="spin" aria-hidden="true" />
+          <span title={activeOperation?.label}>{activeOperation?.label || '正在推送当前分支…'}</span>
+          {onCancelPush && activeOperation?.cancellable && (
+            <button type="button" className="text-button push-cancel-button" disabled={activeOperation.cancelling} onClick={onCancelPush}>
+              {activeOperation.cancelling ? '取消中…' : '取消'}
+            </button>
+          )}
+        </div>
+      )}
       <div className={`commit-composer${expandedComposer ? ' expanded' : ''}`}>
         <textarea ref={textarea} id="commit-message" aria-label="提交信息" placeholder="描述本次更改…" value={message} disabled={generatingCommitMessage} onChange={e => onMessageChange(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } }} />
         <div className="commit-actions">

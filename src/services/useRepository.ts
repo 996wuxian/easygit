@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { emptyRepository, git, isDesktop, type BranchRequest, type CommitAction, type ConflictResolution, type DiffBlock, type MergePreview, type RepositorySnapshot, type PullResult, type StashEntry, type StashAction, type OperationRequest } from './git';
 import { appStorage } from './storage';
-import { formatCheckoutError, formatFetchError, formatPullError, formatStageError, gitErrorMessage } from './gitErrors';
+import { formatCheckoutError, formatFetchError, formatPullError, formatPushError, formatStageError, gitErrorMessage } from './gitErrors';
 import { project, type ProjectText, type DeletedProjectEntry, type PastedProjectEntries } from './project';
 import { confirmPendingChanges } from './pendingChanges';
-import type { CloneProgress, NewRepositoryRequest, RemoteRequest as ConfigureRemoteRequest } from './git';
+import type { CloneProgress, NewRepositoryRequest, RemoteProgress, RemoteRequest as ConfigureRemoteRequest } from './git';
 
 export interface RecentRepository { name: string; path: string }
 export interface Activity { id: string; label: string; time: string; error?: boolean; details?: string }
 export interface Notice { id: string; message: string; error: boolean }
-export interface RepositoryTask { kind: string; label: string }
+export interface RepositoryTask { kind: string; label: string; cancellable?: boolean; cancelling?: boolean }
 interface RemoteRequest { path: string; session: number; reading: boolean; promise: Promise<boolean>; complete: (updated: boolean) => void }
 interface RefreshRequest { path: string; token: number; promise: Promise<boolean>; notified: boolean; force: boolean }
 const RECENTS_KEY = 'esaygit.recent.v1';
@@ -279,7 +279,8 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
     } catch (error) {
       const message = formatError(error);
       const raw = gitErrorMessage(error);
-      notify(message, true, message === raw || message === String(error) ? undefined : raw);
+      const cancelled = task.kind === 'push' && /已取消推送/.test(raw);
+      notify(message, !cancelled, cancelled || message === raw || message === String(error) ? undefined : raw);
       return false;
     }
     finally { busyRef.current = false; setBusy(false); setActiveOperation(null); }
@@ -372,7 +373,31 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
       return result.snapshot;
     }, formatPullError, { kind: 'pull', label: '正在拉取更新…' });
   };
-  const push = () => run('更改已推送到远程仓库', path => git.push(path), undefined, { kind: 'push', label: '正在推送当前分支…' });
+  const push = () => {
+    let activeToken = 0;
+    return run('更改已推送到远程仓库', path => {
+      activeToken = generation.current;
+      return git.push(path, (update: RemoteProgress) => {
+        if (activeToken !== generation.current) return;
+        const parts = [update.phase];
+        if (update.percent !== null) parts.push(`${update.percent}%`);
+        if (update.detail) parts.push(update.detail);
+        const label = parts.join(' · ') || '正在推送当前分支…';
+        setActiveOperation(current => current?.kind === 'push' && !current.cancelling ? { ...current, label } : current);
+      });
+    }, formatPushError, { kind: 'push', label: '正在推送当前分支…', cancellable: true });
+  };
+  const cancelPush = useCallback(async () => {
+    const path = snapshotRef.current.path;
+    if (!path) return;
+    setActiveOperation(current => current?.kind === 'push' ? { ...current, cancelling: true, label: '正在取消推送…' } : current);
+    try {
+      await git.cancelPush(path);
+    } catch (error) {
+      notify(`无法取消推送：${gitErrorMessage(error)}`, true);
+      setActiveOperation(current => current?.kind === 'push' ? { ...current, cancelling: false, label: '正在推送当前分支…' } : current);
+    }
+  }, [notify]);
   const configureRemote = (expectedPath: string, request: ConfigureRemoteRequest, onError?: (message: string) => void) => snapshotRef.current.path !== expectedPath || remoteRequest.current
     ? Promise.resolve(false)
     : run(request.url === null ? '远程配置已移除' : '远程地址已保存', path => git.configureRemote(path, request), error => { const message = gitErrorMessage(error); onError?.(message); return message; }, { kind: 'remote', label: '正在更新远程配置…' });
@@ -425,5 +450,5 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
     return true;
   }, [notify]);
 
-  return { snapshot, recents, hasRepository, busy, activeOperation, refreshing, syncing: Boolean(remoteSync), notices, dismissNotice, activities, gitVersion, notify, open, setupRepository, configureRemote, refresh, saveFile, stage, deleteProjectEntry, pasteProjectEntries, unstage, discard, discardBlock, resolveConflict, commit, actOnCommit, cherryPick, checkout, createBranch, manageBranch, fetch, pull, push, merge, removeWorkspace, saveStash, actOnStash, actOnOperation };
+  return { snapshot, recents, hasRepository, busy, activeOperation, refreshing, syncing: Boolean(remoteSync), notices, dismissNotice, activities, gitVersion, notify, open, setupRepository, configureRemote, refresh, saveFile, stage, deleteProjectEntry, pasteProjectEntries, unstage, discard, discardBlock, resolveConflict, commit, actOnCommit, cherryPick, checkout, createBranch, manageBranch, fetch, pull, push, cancelPush, merge, removeWorkspace, saveStash, actOnStash, actOnOperation };
 }

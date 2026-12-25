@@ -8,7 +8,7 @@ import { emptyRepository, git, type RepositorySnapshot } from './services/git';
 vi.mock('./services/git', async importOriginal => ({
   ...await importOriginal<typeof import('./services/git')>(),
   isDesktop: () => false,
-  git: { stashes: vi.fn(), open: vi.fn(), bootstrap: vi.fn(), stage: vi.fn(), unstage: vi.fn(), discard: vi.fn(), diff: vi.fn(), commit: vi.fn(), checkout: vi.fn(), fetch: vi.fn(), push: vi.fn() },
+  git: { stashes: vi.fn(), open: vi.fn(), bootstrap: vi.fn(), stage: vi.fn(), unstage: vi.fn(), discard: vi.fn(), diff: vi.fn(), commit: vi.fn(), checkout: vi.fn(), fetch: vi.fn(), push: vi.fn(), cancelPush: vi.fn() },
 }));
 vi.mock('./components/WindowControls', () => ({ WindowControls: () => null }));
 
@@ -26,6 +26,7 @@ beforeEach(() => {
   vi.mocked(git.fetch).mockResolvedValue(snapshot);
   vi.mocked(git.diff).mockResolvedValue('');
   vi.mocked(git.push).mockResolvedValue({ ...snapshot, hasUpstream: true, ahead: 0 });
+  vi.mocked(git.cancelPush).mockResolvedValue(undefined);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -57,7 +58,29 @@ describe('推送入口', () => {
     expect(button.parentElement?.classList.contains('commit-actions')).toBe(true);
     expect(host.querySelector('.workspace-section-heading [aria-label="推送当前分支"]')).toBeNull();
     await click('推送当前分支');
-    expect(git.push).toHaveBeenCalledWith(workspace.path);
+    expect(git.push).toHaveBeenCalledWith(workspace.path, expect.any(Function));
+  });
+
+  it('推送进行中展示实时传输进度并支持取消推送', async () => {
+    let rejectPush!: (error: Error) => void;
+    let emitProgress: ((update: { phase: string; percent: number | null; detail: string | null }) => void) | undefined;
+    vi.mocked(git.push).mockImplementationOnce((_path, onProgress) => {
+      emitProgress = onProgress;
+      return new Promise((_resolve, reject) => { rejectPush = reject; });
+    });
+    vi.mocked(git.open).mockResolvedValue({ ...snapshot, hasUpstream: true, ahead: 2 });
+    await openWorkspace();
+    await click('推送当前分支');
+    await act(async () => {
+      emitProgress?.({ phase: '正在上传对象', percent: 48, detail: '22.37 MiB | 143.00 KiB/s' });
+    });
+    const status = host.querySelector('.push-progress-bar');
+    expect(status?.textContent).toContain('正在上传对象 · 48% · 22.37 MiB | 143.00 KiB/s');
+    await click('取消');
+    expect(git.cancelPush).toHaveBeenCalledWith(workspace.path);
+    await act(async () => { rejectPush(new Error('已取消推送。')); });
+    expect(host.querySelector('.push-progress-bar')).toBeNull();
+    expect(document.body.textContent).toContain('已取消推送');
   });
 
   it('有待推送提交时显示数量，推送后状态刷新', async () => {

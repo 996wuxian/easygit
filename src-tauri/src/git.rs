@@ -64,7 +64,10 @@ use std::{
     io::{self, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -158,9 +161,64 @@ pub struct PullResult {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteProgress {
+    pub phase: String,
+    pub percent: Option<u8>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct PushState(Arc<Mutex<HashMap<PathBuf, Arc<AtomicBool>>>>);
+
+pub struct PushTask {
+    state: PushState,
+    root: PathBuf,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl PushState {
+    pub fn register(&self, root: PathBuf) -> Result<PushTask, String> {
+        let mut tasks = self.0.lock().map_err(|_| "推送任务不可用。".to_owned())?;
+        if tasks.contains_key(&root) {
+            return Err("当前仓库已有推送任务正在进行，请等待完成或取消。".to_owned());
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        tasks.insert(root.clone(), cancelled.clone());
+        Ok(PushTask {
+            state: self.clone(),
+            root,
+            cancelled,
+        })
+    }
+
+    pub fn cancel(&self, path: &str) -> Result<(), String> {
+        let root = repository_root(path)?;
+        if let Some(flag) = self
+            .0
+            .lock()
+            .map_err(|_| "推送任务不可用。".to_owned())?
+            .get(&root)
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PushTask {
+    fn drop(&mut self) {
+        if let Ok(mut tasks) = self.state.0.lock() {
+            tasks.remove(&self.root);
+        }
+    }
+}
+
 type RepoLocks = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
 type RepoRootCache = Mutex<HashMap<PathBuf, Instant>>;
 static REPO_LOCKS: OnceLock<RepoLocks> = OnceLock::new();
+static FETCH_LOCKS: OnceLock<RepoLocks> = OnceLock::new();
 static REPO_ROOT_CACHE: OnceLock<RepoRootCache> = OnceLock::new();
 static GIT_VERSION: OnceLock<String> = OnceLock::new();
 #[cfg(test)]
@@ -194,6 +252,145 @@ enum OutputMode {
 
 const DIFF_LIMIT: usize = 2 * 1024 * 1024;
 const STDERR_LIMIT: usize = 1024 * 1024;
+pub(super) const NETWORK_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub(super) const NETWORK_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn custom_ssh_configured(root: Option<&Path>) -> bool {
+    if std::env::var_os("GIT_SSH_COMMAND").is_some() || std::env::var_os("GIT_SSH").is_some() {
+        return true;
+    }
+    output(root, &["config", "--get", "core.sshCommand"])
+        .ok()
+        .is_some_and(|result| {
+            result.status.success() && !String::from_utf8_lossy(&result.stdout).trim().is_empty()
+        })
+}
+
+pub(super) fn configure_network_command(root: Option<&Path>, process: &mut Command) {
+    process.env("LC_ALL", "C").env("LANG", "C");
+    if !custom_ssh_configured(root) {
+        let ssh_command = if std::env::var_os("SSH_ASKPASS").is_none()
+            && std::env::var_os("SSH_ASKPASS_REQUIRE").is_none()
+        {
+            "ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+        } else {
+            "ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+        };
+        process.env("GIT_SSH_COMMAND", ssh_command);
+    }
+}
+
+fn parse_remote_progress(line: &str) -> Option<RemoteProgress> {
+    let trimmed = line.trim_start();
+    let normalized = trimmed
+        .strip_prefix("remote:")
+        .map(str::trim_start)
+        .unwrap_or(trimmed);
+    let phase = [
+        ("Enumerating objects:", "正在统计对象"),
+        ("Counting objects:", "正在统计对象"),
+        ("Compressing objects:", "正在压缩对象"),
+        ("Writing objects:", "正在上传对象"),
+        ("Receiving objects:", "正在接收对象"),
+        ("Resolving deltas:", "正在处理差异"),
+        ("Unpacking objects:", "正在解包对象"),
+        ("Updating files:", "正在更新工作区"),
+    ]
+    .iter()
+    .find(|(prefix, _)| normalized.starts_with(prefix))?
+    .1;
+    let percent = normalized
+        .split('%')
+        .next()
+        .and_then(|part| part.split_whitespace().last())
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|number| *number <= 100);
+    let detail = normalized
+        .split_once("),")
+        .map(|(_, rest)| {
+            let text = rest.trim();
+            text.strip_suffix(", done.")
+                .or_else(|| text.strip_suffix("done."))
+                .unwrap_or(text)
+                .trim()
+        })
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    Some(RemoteProgress {
+        phase: phase.into(),
+        percent,
+        detail,
+    })
+}
+
+fn format_timeout_detail(message: String, limit: &str) -> String {
+    match message.split_once('\n') {
+        Some((first, rest)) => format!("{first}（{limit}）\n{rest}"),
+        None => format!("{message}（{limit}）"),
+    }
+}
+
+fn network_output(
+    root: &Path,
+    args: &[&str],
+    cancelled: Option<&AtomicBool>,
+    mut progress: Option<&mut dyn FnMut(RemoteProgress)>,
+) -> Result<Output, String> {
+    #[cfg(test)]
+    GIT_COMMAND_COUNT.with(|count| count.set(count.get() + 1));
+    let mut process = command(Some(root));
+    configure_network_command(Some(root), &mut process);
+    process.args(args);
+    let mut pending = String::new();
+    let mut last: Option<RemoteProgress> = None;
+    let mut observer = |bytes: &[u8]| {
+        let Some(callback) = progress.as_deref_mut() else {
+            return;
+        };
+        pending.push_str(&String::from_utf8_lossy(bytes));
+        while let Some(index) = pending.find(['\r', '\n']) {
+            let line: String = pending.drain(..=index).collect();
+            if let Some(update) = parse_remote_progress(line.trim()) {
+                if last.as_ref() != Some(&update) {
+                    callback(update.clone());
+                    last = Some(update);
+                }
+            }
+        }
+        if pending.len() > 8192 {
+            pending.clear();
+        }
+    };
+    let result = crate::process::output_with_network_progress(
+        &mut process,
+        NETWORK_TOTAL_TIMEOUT,
+        NETWORK_IDLE_TIMEOUT,
+        cancelled,
+        Some(&mut observer),
+    );
+    result.map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            "未找到 Git，请安装 Git 并确认 git 已加入 PATH。".to_owned()
+        }
+        std::io::ErrorKind::Interrupted => "操作已取消。".to_owned(),
+        std::io::ErrorKind::TimedOut => {
+            let message = error.to_string();
+            if message.contains("长时间无响应") {
+                format_timeout_detail(
+                    message,
+                    &format!("无响应上限 {} 秒", NETWORK_IDLE_TIMEOUT.as_secs()),
+                )
+            } else {
+                format_timeout_detail(
+                    message,
+                    &format!("等待上限 {} 分钟", NETWORK_TOTAL_TIMEOUT.as_secs() / 60),
+                )
+            }
+        }
+        std::io::ErrorKind::InvalidData => error.to_string(),
+        _ => format!("无法启动 Git：{error}"),
+    })
+}
 
 fn output_mode(root: Option<&Path>, args: &[&str], mode: OutputMode) -> Result<Output, String> {
     let mut command = command(root);
@@ -978,14 +1175,33 @@ pub fn create_branch(path: &str, branch: &str) -> Result<RepositorySnapshot, Str
 }
 
 pub fn fetch_repository(path: &str) -> Result<RepositorySnapshot, String> {
-    with_repository(path, |root| {
-        let remotes = run_text(root, &["remote"])?;
-        if remotes.is_empty() {
-            return Err("此仓库尚未配置远程仓库。".to_owned());
-        }
-        run(root, &["fetch", "--all", "--prune"])?;
-        snapshot(root)
-    })
+    let root = repository_root(path)?;
+    let remotes = run_text(&root, &["remote"])?;
+    if remotes.is_empty() {
+        return Err("此仓库尚未配置远程仓库。".to_owned());
+    }
+    // Serialize concurrent fetches per repository without holding REPO_LOCKS
+    // during network I/O, so background fetch cannot block local edits or push.
+    let lock = FETCH_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "远程同步锁不可用，请重新启动应用。".to_owned())?
+        .entry(root.clone())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone();
+    let _guard = lock
+        .lock()
+        .map_err(|_| "远程同步未正常结束，请重新打开仓库。".to_owned())?;
+    let result = network_output(
+        &root,
+        &["fetch", "--all", "--prune", "--progress"],
+        None,
+        None,
+    )?;
+    if !result.status.success() {
+        return Err(error_text(&result));
+    }
+    with_repository(path, snapshot)
 }
 
 pub fn pull_repository(path: &str) -> Result<PullResult, String> {
@@ -1001,7 +1217,12 @@ pub fn pull_repository(path: &str) -> Result<PullResult, String> {
             return Err("当前分支尚未设置上游分支，无法拉取更新。".to_owned());
         }
 
-        let result = output(Some(root), &["pull", "--no-rebase", "--no-edit"])?;
+        let result = network_output(
+            root,
+            &["pull", "--no-rebase", "--no-edit", "--progress"],
+            None,
+            None,
+        )?;
         if result.status.success() {
             return Ok(PullResult {
                 snapshot: snapshot(root)?,
@@ -1022,7 +1243,26 @@ pub fn pull_repository(path: &str) -> Result<PullResult, String> {
     })
 }
 
+#[cfg(test)]
 pub fn push_repository(path: &str) -> Result<RepositorySnapshot, String> {
+    push_repository_with_progress(path, None, |_| {})
+}
+
+pub fn push_repository_managed(
+    state: &PushState,
+    path: &str,
+    progress: impl FnMut(RemoteProgress),
+) -> Result<RepositorySnapshot, String> {
+    let root = repository_root(path)?;
+    let task = state.register(root)?;
+    push_repository_with_progress(path, Some(&task.cancelled), progress)
+}
+
+fn push_repository_with_progress(
+    path: &str,
+    cancelled: Option<&AtomicBool>,
+    mut progress: impl FnMut(RemoteProgress),
+) -> Result<RepositorySnapshot, String> {
     with_repository(path, |root| {
         let remotes = run_text(root, &["remote"])?;
         let remote = remotes
@@ -1046,10 +1286,26 @@ pub fn push_repository(path: &str) -> Result<RepositorySnapshot, String> {
             ],
         )?
         .is_some();
-        if has_upstream {
-            run(root, &["push"])?;
+        progress(RemoteProgress {
+            phase: "正在连接远程仓库".into(),
+            percent: None,
+            detail: None,
+        });
+        let args: Vec<&str> = if has_upstream {
+            vec!["push", "--progress"]
         } else {
-            run(root, &["push", "--set-upstream", remote, "HEAD"])?;
+            vec!["push", "--progress", "--set-upstream", remote, "HEAD"]
+        };
+        let result =
+            network_output(root, &args, cancelled, Some(&mut progress)).map_err(|error| {
+                if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    "已取消推送。".to_owned()
+                } else {
+                    error
+                }
+            })?;
+        if !result.status.success() {
+            return Err(error_text(&result));
         }
         snapshot(root)
     })
@@ -1579,5 +1835,64 @@ mod tests {
         assert!(read_diff(path, "new.txt", true)
             .unwrap()
             .contains("rename from old.txt"));
+    }
+
+    #[test]
+    fn parses_remote_transfer_progress_with_speed_and_percent() {
+        assert_eq!(
+            parse_remote_progress("Writing objects:  50% (83/164), 27.49 MiB | 186.00 KiB/s"),
+            Some(RemoteProgress {
+                phase: "正在上传对象".into(),
+                percent: Some(50),
+                detail: Some("27.49 MiB | 186.00 KiB/s".into()),
+            })
+        );
+        assert_eq!(
+            parse_remote_progress("Compressing objects: 100% (150/150), done."),
+            Some(RemoteProgress {
+                phase: "正在压缩对象".into(),
+                percent: Some(100),
+                detail: None,
+            })
+        );
+        assert_eq!(
+            parse_remote_progress("remote: Resolving deltas:  52% (11/21)"),
+            Some(RemoteProgress {
+                phase: "正在处理差异".into(),
+                percent: Some(52),
+                detail: None,
+            })
+        );
+        assert_eq!(parse_remote_progress("Everything up-to-date"), None);
+    }
+
+    #[test]
+    fn managed_push_emits_progress_and_respects_custom_ssh_config() {
+        let remote = tempfile::tempdir().unwrap();
+        run(remote.path(), &["init", "--bare", "-b", "main"]).unwrap();
+        let directory = repo();
+        let root = directory.path();
+        let path = root.to_str().unwrap();
+        run(
+            root,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        )
+        .unwrap();
+        fs::write(root.join("README.md"), "hello\n").unwrap();
+        stage_files(path, &["README.md".to_owned()]).unwrap();
+        create_commit(path, "initial").unwrap();
+
+        let state = PushState::default();
+        let mut updates = Vec::new();
+        let pushed = push_repository_managed(&state, path, |update| updates.push(update)).unwrap();
+        assert!(pushed.has_upstream);
+        assert_eq!(pushed.ahead, 0);
+        assert_eq!(
+            updates.first().map(|item| item.phase.as_str()),
+            Some("正在连接远程仓库")
+        );
+
+        run(root, &["config", "core.sshCommand", "custom-ssh -p 2222"]).unwrap();
+        assert!(custom_ssh_configured(Some(root)));
     }
 }

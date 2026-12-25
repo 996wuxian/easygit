@@ -2,8 +2,9 @@ use std::{
     io::{self, Read},
     process::{Child, Command, Output, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, TryRecvError},
+        Arc,
     },
     thread,
     time::{Duration, Instant},
@@ -69,6 +70,8 @@ impl Drop for ProcessJob {
 
 const DEFAULT_STDOUT_LIMIT: usize = 64 * 1024 * 1024;
 const DEFAULT_STDERR_LIMIT: usize = 1024 * 1024;
+const NETWORK_STDERR_LIMIT: usize = 4 * 1024 * 1024;
+const RECENT_STDERR_TAIL_LIMIT: usize = 4096;
 type ProgressCallback<'a> = &'a mut dyn FnMut(&[u8]);
 
 #[derive(Clone, Copy)]
@@ -77,14 +80,19 @@ enum PipeLimit {
     Prefix(usize),
 }
 
-fn read_pipe(pipe: impl Read + Send + 'static, limit: PipeLimit) -> Receiver<io::Result<Vec<u8>>> {
-    read_pipe_observed(pipe, limit, None)
+fn read_pipe(
+    pipe: impl Read + Send + 'static,
+    limit: PipeLimit,
+    activity: Option<(Instant, Arc<AtomicU64>)>,
+) -> Receiver<io::Result<Vec<u8>>> {
+    read_pipe_observed(pipe, limit, None, activity)
 }
 
 fn read_pipe_observed(
     mut pipe: impl Read + Send + 'static,
     limit: PipeLimit,
     progress: Option<mpsc::SyncSender<Vec<u8>>>,
+    activity: Option<(Instant, Arc<AtomicU64>)>,
 ) -> Receiver<io::Result<Vec<u8>>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -99,6 +107,10 @@ fn read_pipe_observed(
                     };
                     if count == 0 {
                         return Ok(bytes);
+                    }
+                    if let Some((started, clock)) = &activity {
+                        let elapsed = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                        clock.store(elapsed, Ordering::Relaxed);
                     }
                     if bytes.len().saturating_add(count) > limit {
                         return Err(io::Error::new(
@@ -125,6 +137,31 @@ fn read_pipe_observed(
         let _ = sender.send(result);
     });
     receiver
+}
+
+fn append_recent_tail(tail: &mut Vec<u8>, chunk: &[u8]) {
+    if chunk.len() >= RECENT_STDERR_TAIL_LIMIT {
+        tail.clear();
+        tail.extend_from_slice(&chunk[chunk.len() - RECENT_STDERR_TAIL_LIMIT..]);
+        return;
+    }
+    let overflow = tail
+        .len()
+        .saturating_add(chunk.len())
+        .saturating_sub(RECENT_STDERR_TAIL_LIMIT);
+    if overflow > 0 {
+        tail.drain(..overflow);
+    }
+    tail.extend_from_slice(chunk);
+}
+
+fn last_status_line(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    text.split(['\r', '\n'])
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(200).collect())
 }
 
 fn receive_pipe(receiver: &Receiver<io::Result<Vec<u8>>>) -> io::Result<Option<Vec<u8>>> {
@@ -202,6 +239,7 @@ pub fn output_with_limit(
     output_with_policy(
         command,
         timeout,
+        None,
         PipeLimit::Reject(stdout_limit),
         stderr_limit,
         None,
@@ -218,6 +256,7 @@ pub fn output_with_prefix(
     output_with_policy(
         command,
         timeout,
+        None,
         PipeLimit::Prefix(stdout_prefix),
         stderr_limit,
         None,
@@ -237,6 +276,7 @@ pub fn output_with_cancellation(
     output_with_policy(
         command,
         timeout,
+        None,
         PipeLimit::Reject(stdout_limit),
         stderr_limit,
         Some(cancelled),
@@ -245,7 +285,8 @@ pub fn output_with_cancellation(
 }
 
 /// Stream bounded stderr progress while retaining cancellation and tree cleanup.
-pub fn output_with_progress(
+#[cfg(test)]
+fn output_with_progress(
     command: &mut Command,
     timeout: Duration,
     cancelled: &AtomicBool,
@@ -254,16 +295,38 @@ pub fn output_with_progress(
     output_with_policy(
         command,
         timeout,
+        None,
         PipeLimit::Reject(DEFAULT_STDOUT_LIMIT),
-        DEFAULT_STDERR_LIMIT,
+        NETWORK_STDERR_LIMIT,
         Some(cancelled),
         Some(progress),
+    )
+}
+
+/// Stream stderr progress for remote Git commands, enforcing both an overall
+/// wall-clock deadline and a silent/idle deadline that resets on output.
+pub fn output_with_network_progress(
+    command: &mut Command,
+    total_timeout: Duration,
+    idle_timeout: Duration,
+    cancelled: Option<&AtomicBool>,
+    progress: Option<ProgressCallback<'_>>,
+) -> io::Result<Output> {
+    output_with_policy(
+        command,
+        total_timeout,
+        Some(idle_timeout),
+        PipeLimit::Reject(DEFAULT_STDOUT_LIMIT),
+        NETWORK_STDERR_LIMIT,
+        cancelled,
+        progress,
     )
 }
 
 fn output_with_policy(
     command: &mut Command,
     timeout: Duration,
+    idle_timeout: Option<Duration>,
     stdout_limit: PipeLimit,
     stderr_limit: usize,
     cancelled: Option<&AtomicBool>,
@@ -282,20 +345,32 @@ fn output_with_policy(
         stop_process_tree(&mut child);
         return Err(error);
     }
-    let stdout_receiver = read_pipe(child.stdout.take().expect("stdout is piped"), stdout_limit);
-    let (progress_sender, progress_receiver) = mpsc::sync_channel(8);
+    let started = Instant::now();
+    let activity = idle_timeout.map(|_| Arc::new(AtomicU64::new(0)));
+    let stdout_receiver = read_pipe(
+        child.stdout.take().expect("stdout is piped"),
+        stdout_limit,
+        activity.as_ref().map(|clock| (started, clock.clone())),
+    );
+    let (progress_sender, progress_receiver) = mpsc::sync_channel(32);
+    let observe_stderr = progress.is_some() || idle_timeout.is_some();
     let stderr_receiver = read_pipe_observed(
         child.stderr.take().expect("stderr is piped"),
         PipeLimit::Reject(stderr_limit),
-        progress.as_ref().map(|_| progress_sender),
+        observe_stderr.then_some(progress_sender),
+        activity.as_ref().map(|clock| (started, clock.clone())),
     );
-    let deadline = Instant::now() + timeout;
+    let deadline = started + timeout;
+    let mut recent_stderr = Vec::new();
     let mut status = None;
     let mut stdout = None;
     let mut stderr = None;
     let mut poll_ms = 1u64;
     loop {
         for bytes in progress_receiver.try_iter() {
+            if idle_timeout.is_some() {
+                append_recent_tail(&mut recent_stderr, &bytes);
+            }
             if let Some(callback) = progress.as_mut() {
                 callback(&bytes);
             }
@@ -333,14 +408,40 @@ fn output_with_policy(
                 stderr: std::mem::take(stderr),
             });
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if now >= deadline {
+            for bytes in progress_receiver.try_iter() {
+                if idle_timeout.is_some() {
+                    append_recent_tail(&mut recent_stderr, &bytes);
+                }
+            }
             #[cfg(windows)]
             drop(process_job.take());
             stop_process_tree(&mut child);
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Git 操作超时，已停止本次任务。操作可能已部分完成，请刷新仓库状态后再继续。",
-            ));
+            let base = "Git 操作超时，已停止本次任务。操作可能已部分完成，请刷新仓库状态后再继续。";
+            let message = match last_status_line(&recent_stderr) {
+                Some(line) if idle_timeout.is_some() => format!("{base}\n最后状态：{line}"),
+                _ => base.to_owned(),
+            };
+            return Err(io::Error::new(io::ErrorKind::TimedOut, message));
+        }
+        if let (Some(idle), Some(clock)) = (idle_timeout, &activity) {
+            let last_ms = clock.load(Ordering::Relaxed) as u128;
+            let elapsed_ms = now.duration_since(started).as_millis();
+            if elapsed_ms.saturating_sub(last_ms) >= idle.as_millis() {
+                for bytes in progress_receiver.try_iter() {
+                    append_recent_tail(&mut recent_stderr, &bytes);
+                }
+                #[cfg(windows)]
+                drop(process_job.take());
+                stop_process_tree(&mut child);
+                let base = "Git 远程操作长时间无响应，已停止本次任务。操作可能已部分完成，请刷新仓库状态后再继续。";
+                let message = match last_status_line(&recent_stderr) {
+                    Some(line) => format!("{base}\n最后状态：{line}"),
+                    None => base.to_owned(),
+                };
+                return Err(io::Error::new(io::ErrorKind::TimedOut, message));
+            }
         }
         thread::sleep(Duration::from_millis(poll_ms));
         poll_ms = (poll_ms * 2).min(10);
@@ -366,6 +467,14 @@ mod tests {
                     .unwrap();
                 io::stderr().flush().unwrap();
                 thread::sleep(Duration::from_secs(20));
+            }
+            Ok("steady-progress") => {
+                for step in 1..=6 {
+                    let line = format!("Writing objects: {}% ({step}/6)\r", step * 16);
+                    io::stderr().write_all(line.as_bytes()).unwrap();
+                    io::stderr().flush().unwrap();
+                    thread::sleep(Duration::from_millis(70));
+                }
             }
             Ok("stdout-overflow") => {
                 io::stdout().write_all(&vec![b'x'; 256 * 1024]).ok();
@@ -428,7 +537,11 @@ mod tests {
     #[test]
     fn pipe_limit_accepts_exact_size_and_rejects_one_extra_byte() {
         for (length, succeeds) in [(1024, true), (1025, false)] {
-            let receiver = read_pipe(io::Cursor::new(vec![b'x'; length]), PipeLimit::Reject(1024));
+            let receiver = read_pipe(
+                io::Cursor::new(vec![b'x'; length]),
+                PipeLimit::Reject(1024),
+                None,
+            );
             let result = receiver.recv().unwrap();
             assert_eq!(result.is_ok(), succeeds);
             if !succeeds {
@@ -524,5 +637,39 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(String::from_utf8_lossy(&seen).contains("42%"));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn network_progress_resets_idle_timeout_while_output_continues() {
+        let mut seen = Vec::new();
+        let output = output_with_network_progress(
+            &mut fixture_command("steady-progress"),
+            Duration::from_secs(5),
+            Duration::from_millis(250),
+            None,
+            Some(&mut |bytes| seen.extend_from_slice(bytes)),
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&seen).contains("Writing objects: 96%"));
+    }
+
+    #[test]
+    fn network_idle_timeout_stops_silent_child_and_preserves_last_status() {
+        let started = Instant::now();
+        let error = output_with_network_progress(
+            &mut fixture_command("progress"),
+            Duration::from_secs(10),
+            Duration::from_millis(220),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(error.to_string().contains("长时间无响应"));
+        assert!(error
+            .to_string()
+            .contains("Receiving objects: 42% (42/100)"));
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }
