@@ -650,7 +650,15 @@ mod tests {
                 .iter()
                 .map(|script| script.name.as_str())
                 .collect::<Vec<_>>(),
-            ["run", "run:release", "devices", "build:apk", "pub:get", "clean", "test"]
+            [
+                "run",
+                "run:release",
+                "devices",
+                "build:apk",
+                "pub:get",
+                "clean",
+                "test"
+            ]
         );
         assert_eq!(with_android.scripts[0].command, "flutter run");
         assert_eq!(with_android.scripts[1].command, "flutter run --release");
