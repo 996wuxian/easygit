@@ -9,11 +9,18 @@ use std::{
 use tauri::Manager;
 
 const DATA_FILE: &str = "app-data.json";
+const DATA_PENDING: &str = "app-data-pending.json";
 const DATA_BACKUP: &str = "app-data-backup.json";
 const SECRET_FILE: &str = "ai-api-key.dpapi";
 const SECRET_BACKUP: &str = "ai-api-key-backup.dpapi";
 const DIRECTORY_CONFIG: &str = "data-directory.json";
-const DATA_FILES: &[&str] = &[DATA_FILE, DATA_BACKUP, SECRET_FILE, SECRET_BACKUP];
+const DATA_FILES: &[&str] = &[
+    DATA_FILE,
+    DATA_PENDING,
+    DATA_BACKUP,
+    SECRET_FILE,
+    SECRET_BACKUP,
+];
 static STORAGE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
@@ -33,23 +40,46 @@ struct DataStore {
     default_directory: PathBuf,
 }
 
+fn retry_io<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut delays = [40, 80, 160, 320, 640].into_iter();
+    loop {
+        match operation() {
+            Err(error) if cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)) => {
+                let Some(ms) = delays.next() else {
+                    return Err(error);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn file_error(path: &Path, error: std::io::Error) -> String {
+    format!(
+        "{}：{error}",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    )
+}
+
 fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("数据文件路径无效。")?;
-    fs::create_dir_all(parent).map_err(|error| format!("无法创建数据目录：{error}"))?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-    file.write_all(content).map_err(|error| error.to_string())?;
-    file.as_file()
-        .sync_all()
-        .map_err(|error| error.to_string())?;
-    file.persist(path).map_err(|error| error.to_string())?;
-    Ok(())
+    retry_io(|| {
+        fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(content)?;
+        file.as_file().sync_all()?;
+        file.persist(path).map_err(|error| error.error)?;
+        Ok(())
+    })
+    .map_err(|error| file_error(path, error))
 }
 
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match fs::read(path) {
+    match retry_io(|| fs::read(path)) {
         Ok(content) => Ok(Some(content)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("无法读取本地数据：{error}")),
+        Err(error) => Err(file_error(path, error)),
     }
 }
 
@@ -116,24 +146,27 @@ impl DataStore {
         atomic_write(&self.config_root.join(DIRECTORY_CONFIG), &config)
     }
 
-    fn load_data(&self) -> Result<Option<HashMap<String, String>>, String> {
+    fn load_data(&self) -> Result<(Option<HashMap<String, String>>, bool), String> {
         let directory = self.directory()?;
+        if let Some(bytes) = read_optional(&directory.join(DATA_PENDING))? {
+            let values = parse_data(&bytes).map_err(|error| format!("{DATA_PENDING}：{error}"))?;
+            return Ok((Some(values), true));
+        }
         let primary = read_optional(&directory.join(DATA_FILE))?;
-        let backup = read_optional(&directory.join(DATA_BACKUP))?;
         if let Some(ref bytes) = primary {
             if let Ok(data) = parse_data(bytes) {
-                return Ok(Some(data));
+                return Ok((Some(data), false));
             }
         }
-        if let Some(ref bytes) = backup {
-            return parse_data(bytes)
-                .map(Some)
+        if let Some(bytes) = read_optional(&directory.join(DATA_BACKUP))? {
+            return parse_data(&bytes)
+                .map(|values| (Some(values), false))
                 .map_err(|_| "应用数据和备份均无法读取，已停止写入以保留原文件。".to_owned());
         }
         if primary.is_some() {
             return Err("应用数据损坏且没有可用备份，已停止写入以保留原文件。".to_owned());
         }
-        Ok(None)
+        Ok((None, false))
     }
 
     fn save_data(&self, values: HashMap<String, String>) -> Result<(), String> {
@@ -148,15 +181,26 @@ impl DataStore {
         let directory = self.directory()?;
         let document = AppData { version: 1, values };
         let content = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
+        // Publish a complete recovery snapshot before touching either existing file.
+        // Renaming it into place commits the write and clears recovery in one operation.
+        let pending = directory.join(DATA_PENDING);
+        atomic_write(&pending, &content)
+            .map_err(|error| format!("最新更改尚未写入磁盘，{error}"))?;
+        Self::publish_data(&directory, &document)
+            .map_err(|error| format!("最新更改已保存至 {DATA_PENDING}，更新正式数据失败：{error}"))
+    }
+
+    fn publish_data(directory: &Path, document: &AppData) -> Result<(), String> {
         if let Some(current) = read_optional(&directory.join(DATA_FILE))? {
             if let Ok(previous) = parse_data(&current) {
-                if previous == document.values {
-                    return Ok(());
+                if previous != document.values {
+                    atomic_write(&directory.join(DATA_BACKUP), &current)?;
                 }
-                atomic_write(&directory.join(DATA_BACKUP), &current)?;
             }
         }
-        atomic_write(&directory.join(DATA_FILE), &content)
+        let primary = directory.join(DATA_FILE);
+        retry_io(|| fs::rename(directory.join(DATA_PENDING), &primary))
+            .map_err(|error| file_error(&primary, error))
     }
 
     fn load_api_key(&self) -> Result<Option<String>, String> {
@@ -338,16 +382,18 @@ fn with_store<T>(
 }
 
 #[tauri::command]
-pub fn read_app_data(app: tauri::AppHandle) -> Result<Option<HashMap<String, String>>, String> {
-    with_store(&app, |store| store.load_data())
+pub async fn read_app_data(
+    app: tauri::AppHandle,
+) -> Result<(Option<HashMap<String, String>>, bool), String> {
+    crate::blocking(move || with_store(&app, |store| store.load_data())).await
 }
 
 #[tauri::command]
-pub fn write_app_data(
+pub async fn write_app_data(
     app: tauri::AppHandle,
     values: HashMap<String, String>,
 ) -> Result<(), String> {
-    with_store(&app, |store| store.save_data(values))
+    crate::blocking(move || with_store(&app, |store| store.save_data(values))).await
 }
 
 #[tauri::command]
@@ -407,6 +453,48 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn recovers_after_windows_denies_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(temp.path());
+        let dir = store.directory().unwrap();
+        let data = |draft: &str| HashMap::from([("draft".to_owned(), draft.to_owned())]);
+        store.save_data(data("original")).unwrap();
+        let lock = |name: &str| {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(dir.join(name))
+                .unwrap()
+        };
+        let handle = lock(DATA_FILE);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(115));
+            drop(handle);
+        });
+        store.save_data(data("second")).unwrap();
+        release.join().unwrap();
+        assert_eq!(store.load_data().unwrap(), (Some(data("second")), false));
+        let handle = lock(DATA_BACKUP);
+        let error = store.save_data(data("latest")).unwrap_err();
+        assert!(error.contains(DATA_BACKUP) && error.contains(DATA_PENDING));
+        drop(handle);
+        let restarted = tests::store(temp.path());
+        assert_eq!(restarted.load_data().unwrap(), (Some(data("latest")), true));
+        restarted.save_data(data("latest")).unwrap();
+        assert!(!dir.join(DATA_PENDING).exists());
+        assert_eq!(
+            parse_data(&fs::read(dir.join(DATA_BACKUP)).unwrap()).unwrap(),
+            data("second")
+        );
+        assert_eq!(
+            restarted.load_data().unwrap(),
+            (Some(data("latest")), false)
+        );
+    }
+
     #[test]
     fn restores_backup_without_replacing_it_with_corrupt_data() {
         let root = tempfile::tempdir().unwrap();
@@ -417,9 +505,9 @@ mod tests {
             .save_data(HashMap::from([("theme".to_owned(), "light".to_owned())]))
             .unwrap();
         fs::write(root.path().join("data").join(DATA_FILE), "broken").unwrap();
-        assert_eq!(store.load_data().unwrap(), Some(first.clone()));
+        assert_eq!(store.load_data().unwrap(), (Some(first.clone()), false));
         store.save_data(first.clone()).unwrap();
-        assert_eq!(store.load_data().unwrap(), Some(first));
+        assert_eq!(store.load_data().unwrap(), (Some(first), false));
     }
 
     #[test]
@@ -434,10 +522,10 @@ mod tests {
             .is_err());
         let target = root.path().join("migrated");
         store.migrate(target.to_str().unwrap()).unwrap();
-        assert_eq!(store.load_data().unwrap(), Some(data.clone()));
+        assert_eq!(store.load_data().unwrap(), (Some(data.clone()), false));
         assert!(original.join(DATA_FILE).exists());
         assert!(store.migrate(original.to_str().unwrap()).is_err());
-        assert_eq!(store.load_data().unwrap(), Some(data));
+        assert_eq!(store.load_data().unwrap(), (Some(data), false));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AI_SETTINGS_KEY, COMMIT_DRAFTS_KEY, FileBackedStorage, type StorageDriver } from './storage';
 
 class MemoryLegacyStorage {
@@ -28,6 +28,53 @@ class MemoryFileDriver implements StorageDriver {
 }
 
 describe('file-backed application storage', () => {
+  it('重启恢复待保存数据，持续占用只提示一次，解除后自动写入最新草稿', async () => {
+    vi.useFakeTimers();
+    try {
+      const writeData = vi.fn().mockRejectedValue(new Error('locked'));
+      const report = vi.fn();
+      const storage = new FileBackedStorage({
+        readData: async () => [{ draft: 'recovered' }, true] as [Record<string, string>, boolean],
+        readApiKey: async () => null, writeApiKey: vi.fn(), writeData,
+      }, new MemoryLegacyStorage(), report, 350);
+      await storage.initialize();
+      expect(storage.getItem('draft')).toBe('recovered');
+      await vi.advanceTimersByTimeAsync(350);
+      expect(writeData).toHaveBeenCalledWith({ draft: 'recovered' });
+      storage.setItem('draft', 'latest');
+      await vi.advanceTimersByTimeAsync(350);
+      expect(report).toHaveBeenCalledTimes(1);
+      writeData.mockResolvedValue(undefined);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(writeData).toHaveBeenCalledTimes(3);
+      expect(writeData).toHaveBeenLastCalledWith({ draft: 'latest' });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('持续输入也会落盘，退出时等待保存期间新增的修改', async () => {
+    vi.useFakeTimers();
+    try {
+      const driver = new MemoryFileDriver();
+      const storage = new FileBackedStorage(driver, new MemoryLegacyStorage(), vi.fn(), 350);
+      await storage.initialize();
+      for (let i = 0; i < 7; i++) {
+        storage.setItem('draft', String(i));
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      expect(driver.data?.draft).toBe('6');
+      const write = driver.writeData.bind(driver);
+      driver.writeData = async values => {
+        if (values.draft === '7') storage.setItem('draft', '8');
+        await write(values);
+      };
+      storage.setItem('draft', '7');
+      await storage.flush();
+      expect(driver.data?.draft).toBe('8');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('migrates preferences and drafts, separates the API key, then removes legacy copies', async () => {
     const legacy = new MemoryLegacyStorage({
       'esaygit.theme': 'dark',
@@ -211,5 +258,7 @@ describe('file-backed application storage', () => {
     expect(driver.apiKey).toBe('sk-good');
     expect(errors).toHaveLength(1);
     expect(String(errors[0])).toContain('disk unavailable');
+    driver.failData = false;
+    await storage.flush();
   });
 });

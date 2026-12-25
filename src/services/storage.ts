@@ -15,7 +15,7 @@ const LEGACY_KEYS = [
 ];
 
 export interface StorageDriver {
-  readData: () => Promise<Record<string, string> | null>;
+  readData: () => Promise<Record<string, string> | null | [Record<string, string> | null, boolean]>;
   writeData: (values: Record<string, string>) => Promise<void>;
   readApiKey: () => Promise<string | null>;
   writeApiKey: (apiKey: string) => Promise<void>;
@@ -48,6 +48,10 @@ export class FileBackedStorage {
   private savedRevision = 0;
   private writes: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryDelay = 2000;
+  private lastFailure = '';
+  private batchStarted = 0;
   private pendingApiKeyWaiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
 
   constructor(
@@ -58,7 +62,8 @@ export class FileBackedStorage {
   ) {}
 
   async initialize(): Promise<void> {
-    const [disk, savedKey] = await Promise.all([this.driver.readData(), this.driver.readApiKey()]);
+    const [result, savedKey] = await Promise.all([this.driver.readData(), this.driver.readApiKey()]);
+    const [disk, pending] = Array.isArray(result) ? result : [result, false] as const;
     const values = { ...disk };
     for (const key of LEGACY_KEYS) {
       if (!(key in values)) {
@@ -81,6 +86,10 @@ export class FileBackedStorage {
     this.apiKey = apiKey;
     this.savedApiKey = apiKey;
     this.ready = true;
+    if (pending) {
+      this.revision++;
+      this.schedulePersist(true);
+    }
   }
 
   private assertReady() {
@@ -126,12 +135,29 @@ export class FileBackedStorage {
       return;
     }
     if (this.timer !== null) clearTimeout(this.timer);
+    else this.batchStarted = Date.now();
+    // Continuous typing must not postpone all disk writes indefinitely.
+    const delay = Math.min(this.debounceMs, Math.max(0, this.batchStarted + 2000 - Date.now()));
     this.timer = setTimeout(() => {
       this.timer = null;
       const waiters = this.pendingApiKeyWaiters;
       this.pendingApiKeyWaiters = [];
       void this.persist(waiters, true).catch(() => {});
-    }, this.debounceMs);
+    }, delay);
+  }
+
+  private retryData(error: unknown, report: boolean) {
+    const message = String(error);
+    if (report && this.lastFailure !== message) {
+      this.lastFailure = message;
+      this.reportError(error);
+    }
+    if (this.retryTimer !== null) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.savedRevision !== this.revision) void this.persist([], true).catch(() => {});
+    }, this.retryDelay);
+    this.retryDelay = Math.min(30000, this.retryDelay * 2);
   }
 
   private persist(
@@ -161,9 +187,13 @@ export class FileBackedStorage {
         try {
           await this.driver.writeData(values);
           this.savedRevision = revision;
+          if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+          this.retryTimer = null;
+          this.retryDelay = 2000;
+          this.lastFailure = '';
         } catch (error) {
           dataError = error;
-          if (reportDataError) this.reportError(error);
+          this.retryData(error, reportDataError);
         }
       }
 
@@ -175,6 +205,12 @@ export class FileBackedStorage {
   }
 
   async flush(): Promise<void> {
+    do {
+      await this.flushBatch();
+    } while (this.savedRevision !== this.revision || this.savedApiKey !== this.apiKey || this.timer !== null);
+  }
+
+  private async flushBatch(): Promise<void> {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -215,7 +251,7 @@ export async function initializeStorage(): Promise<void> {
     return;
   }
   const storage = new FileBackedStorage({
-    readData: () => invokeCommand<Record<string, string> | null>('read_app_data'),
+    readData: () => invokeCommand<[Record<string, string> | null, boolean]>('read_app_data'),
     writeData: values => invokeCommand<void>('write_app_data', { values }),
     readApiKey: () => invokeCommand<string | null>('read_ai_api_key'),
     writeApiKey: apiKey => invokeCommand<void>('write_ai_api_key', { apiKey }),
