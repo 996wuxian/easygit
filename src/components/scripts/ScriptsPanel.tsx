@@ -7,6 +7,7 @@ import './scripts.css';
 
 type ScriptState = { path: string; info?: ProjectScriptsInfo; loading: boolean; manual?: boolean; error?: string };
 const runnableName = (name: string) => /^[\p{L}\p{N}:._/@-]+$/u.test(name) && !name.startsWith('-');
+const launchCommand = (info: ProjectScriptsInfo, script: ProjectScript) => info.manager === 'flutter' ? script.command : `${info.manager} run ${script.name}`;
 
 export function ScriptsPanel({ snapshot, notify, onCountChange }: { snapshot: RepositorySnapshot; notify: (message: string, error?: boolean) => void; onCountChange?: (path: string, count: number | null) => void }) {
   const [state, setState] = useState<ScriptState | null>(null);
@@ -47,7 +48,7 @@ export function ScriptsPanel({ snapshot, notify, onCountChange }: { snapshot: Re
     try {
       await project.runScript(snapshot.path, script, info.manager);
       if (mounted.current) {
-        const command = `${info.manager} run ${script.name}`;
+        const command = launchCommand(info, script);
         setLastLaunch(command);
         notify(`已打开终端执行 ${command}`);
       }
@@ -55,13 +56,14 @@ export function ScriptsPanel({ snapshot, notify, onCountChange }: { snapshot: Re
     finally { launchRef.current = false; if (mounted.current) setLaunching(null); }
   };
 
+  const manifestFile = info?.packageFound ? (info.manifestFile || 'package.json') : 'package.json';
   return <div className="project-scripts-content" aria-busy={loading}>
-    <div className="project-scripts-toolbar"><span><IconTerminal2 size={14} /><code>package.json</code>{info?.packageFound && <b>{info.manager}</b>}</span><button className="icon-button" aria-label="刷新项目脚本" disabled={showLoading || launching !== null} onClick={() => setReload(value => value + 1)}><IconRefresh size={15} className={showLoading ? 'spin' : ''} /></button></div>
-    {current?.error && !info ? <div className="project-scripts-empty" role="alert"><IconTerminal2 size={25} /><strong>无法读取项目脚本</strong><span>{current.error}</span></div> : !info ? <div className="project-scripts-empty"><IconLoader2 size={24} className="spin" /><span>正在读取项目脚本…</span></div> : !info.packageFound || !info.scripts.length ? <div className="project-scripts-empty"><IconTerminal2 size={27} stroke={1.4} /><strong>{info.packageFound ? '没有配置运行脚本' : '未找到 package.json'}</strong><span>{info.packageFound ? '在 package.json 的 scripts 中添加脚本后刷新。' : '当前项目根目录没有 package.json。'}</span></div> : <div className="project-scripts-list" aria-label="项目运行脚本">{info.scripts.map(script => <div className="project-script-row" key={script.name}
+    <div className="project-scripts-toolbar"><span><IconTerminal2 size={14} /><code>{manifestFile}</code>{info?.packageFound && <b>{info.manager}</b>}</span><button className="icon-button" aria-label="刷新项目脚本" disabled={showLoading || launching !== null} onClick={() => setReload(value => value + 1)}><IconRefresh size={15} className={showLoading ? 'spin' : ''} /></button></div>
+    {current?.error && !info ? <div className="project-scripts-empty" role="alert"><IconTerminal2 size={25} /><strong>无法读取项目脚本</strong><span>{current.error}</span></div> : !info ? <div className="project-scripts-empty"><IconLoader2 size={24} className="spin" /><span>正在读取项目脚本…</span></div> : !info.packageFound || !info.scripts.length ? <div className="project-scripts-empty"><IconTerminal2 size={27} stroke={1.4} /><strong>{info.packageFound ? '没有配置运行脚本' : '未找到 package.json / pubspec.yaml'}</strong><span>{info.packageFound ? '在 package.json 的 scripts 中添加脚本后刷新。' : '当前项目根目录没有 package.json 或 Flutter 项目的 pubspec.yaml。'}</span></div> : <div className="project-scripts-list" aria-label="项目运行脚本">{info.scripts.map(script => <div className="project-script-row" key={script.name}
       aria-describedby={overflow.describedBy(`script:${script.name}`)} onMouseEnter={event => showScriptTooltip(event.currentTarget, script)} onMouseLeave={overflow.hide}
       onFocus={event => showScriptTooltip(event.currentTarget, script)} onBlur={overflow.hide}>
       <div><strong>{script.name}</strong><code>{script.command}</code></div>
-      <button className="icon-button project-script-run" aria-label={`运行脚本 ${script.name}`} aria-description={runnableName(script.name) ? `在终端运行 ${info.manager} run ${script.name}` : '脚本名包含终端不支持的特殊字符'} disabled={showLoading || launching !== null || !runnableName(script.name)} onClick={() => { overflow.hide(); void launch(script); }}>{launching === script.name ? <IconLoader2 className="spin" size={17} /> : <IconPlayerPlay size={17} />}</button>
+      <button className="icon-button project-script-run" aria-label={`运行脚本 ${script.name}`} aria-description={runnableName(script.name) ? `在终端运行 ${launchCommand(info, script)}` : '脚本名包含终端不支持的特殊字符'} disabled={showLoading || launching !== null || !runnableName(script.name)} onClick={() => { overflow.hide(); void launch(script); }}>{launching === script.name ? <IconLoader2 className="spin" size={17} /> : <IconPlayerPlay size={17} />}</button>
     </div>)}</div>}
     {footer && <div className={`project-scripts-footer ${current?.error && info ? 'refresh-error' : ''}`} role="status" aria-describedby={overflow.describedBy('footer')}
       onMouseEnter={event => overflow.show(event.currentTarget, current?.error ? `${footer}\n${current.error}` : footer, '.project-scripts-footer', 'footer')} onMouseLeave={overflow.hide}>{footer}</div>}

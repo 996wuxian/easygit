@@ -10,6 +10,7 @@ use std::{
 #[serde(rename_all = "camelCase")]
 pub struct ProjectScripts {
     pub package_found: bool,
+    pub manifest_file: String,
     pub manager: String,
     pub scripts: Vec<ProjectScript>,
 }
@@ -20,24 +21,94 @@ pub struct ProjectScript {
     pub command: String,
 }
 
-fn read_at(root: &Path) -> Result<ProjectScripts, String> {
-    let mut info = ProjectScripts {
-        package_found: false,
-        manager: "npm".into(),
-        scripts: vec![],
-    };
-    let file = match fs::File::open(root.join("package.json")) {
+const FLUTTER_SCRIPTS: &[(&str, &[&str])] = &[
+    ("run", &["run"]),
+    ("run:release", &["run", "--release"]),
+    ("devices", &["devices"]),
+    ("build:apk", &["build", "apk", "--release"]),
+    ("pub:get", &["pub", "get"]),
+    ("clean", &["clean"]),
+    ("test", &["test"]),
+];
+
+fn read_limited_file(path: &Path, label: &str) -> Result<Option<Vec<u8>>, String> {
+    let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(info),
-        Err(error) => return Err(format!("无法读取 package.json：{error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("无法读取 {label}：{error}")),
     };
     let mut bytes = Vec::new();
     file.take(1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     if bytes.len() > 1024 * 1024 {
-        return Err("package.json 超过 1 MB，无法读取脚本。".into());
+        return Err(format!("{label} 超过 1 MB，无法读取脚本。"));
     }
+    Ok(Some(bytes))
+}
+
+fn is_flutter_pubspec(content: &str) -> bool {
+    for raw_line in content.lines() {
+        let without_comment = raw_line.split('#').next().unwrap_or_default();
+        let trimmed_end = without_comment.trim_end();
+        if trimmed_end.is_empty() {
+            continue;
+        }
+        if !trimmed_end.starts_with([' ', '\t'])
+            && trimmed_end
+                .strip_prefix("flutter:")
+                .is_some_and(|rest| rest.trim().is_empty())
+        {
+            return true;
+        }
+        let trimmed = trimmed_end.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("sdk:") {
+            let value = rest.trim().trim_matches(|c| c == '\'' || c == '"');
+            if value == "flutter" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn read_flutter_scripts(root: &Path) -> Result<Option<ProjectScripts>, String> {
+    let Some(bytes) = read_limited_file(&root.join("pubspec.yaml"), "pubspec.yaml")? else {
+        return Ok(None);
+    };
+    let stripped = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let content = std::str::from_utf8(stripped)
+        .map_err(|_| "pubspec.yaml 不是有效的 UTF-8 文本。".to_owned())?;
+    if !is_flutter_pubspec(content) {
+        return Ok(None);
+    }
+    let has_android = root.join("android").is_dir();
+    let scripts = FLUTTER_SCRIPTS
+        .iter()
+        .filter(|(name, _)| *name != "build:apk" || has_android)
+        .map(|(name, args)| ProjectScript {
+            name: (*name).into(),
+            command: format!("flutter {}", args.join(" ")),
+        })
+        .collect();
+    Ok(Some(ProjectScripts {
+        package_found: true,
+        manifest_file: "pubspec.yaml".into(),
+        manager: "flutter".into(),
+        scripts,
+    }))
+}
+
+fn read_at(root: &Path) -> Result<ProjectScripts, String> {
+    let mut info = ProjectScripts {
+        package_found: false,
+        manifest_file: String::new(),
+        manager: "npm".into(),
+        scripts: vec![],
+    };
+    let Some(bytes) = read_limited_file(&root.join("package.json"), "package.json")? else {
+        return Ok(read_flutter_scripts(root)?.unwrap_or(info));
+    };
     let manifest: serde_json::Value =
         serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
             .map_err(|error| format!("package.json 格式错误：{error}"))?;
@@ -45,6 +116,7 @@ fn read_at(root: &Path) -> Result<ProjectScripts, String> {
         return Err("package.json 必须是一个 JSON 对象。".into());
     }
     info.package_found = true;
+    info.manifest_file = "package.json".into();
     if let Some(declared) = manifest
         .get("packageManager")
         .and_then(|value| value.as_str())
@@ -117,12 +189,41 @@ fn validate_script_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct LaunchSpec {
+    manager: String,
+    args: Vec<String>,
+    display: String,
+}
+
+fn resolve_launch_spec(manager: &str, name: &str) -> Result<LaunchSpec, String> {
+    if manager == "flutter" {
+        let (_, args) = FLUTTER_SCRIPTS
+            .iter()
+            .find(|(script_name, _)| *script_name == name)
+            .ok_or("不支持的 Flutter 脚本。")?;
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let display = format!("flutter {}", args.join(" "));
+        Ok(LaunchSpec {
+            manager: "flutter".into(),
+            args,
+            display,
+        })
+    } else {
+        Ok(LaunchSpec {
+            manager: manager.into(),
+            args: vec!["run".into(), name.into()],
+            display: format!("{manager} run {name}"),
+        })
+    }
+}
+
 fn validate_run(
     root: &Path,
     name: &str,
     expected_command: &str,
     expected_manager: &str,
-) -> Result<String, String> {
+) -> Result<LaunchSpec, String> {
     validate_script_name(name)?;
     let info = read_at(root)?;
     let script = info
@@ -133,7 +234,7 @@ fn validate_run(
     if script.command != expected_command || info.manager != expected_manager {
         return Err("脚本或包管理器已变化，请刷新脚本列表后重试。".into());
     }
-    Ok(info.manager)
+    resolve_launch_spec(&info.manager, name)
 }
 
 #[cfg(windows)]
@@ -165,15 +266,21 @@ fn powershell_executable() -> String {
 }
 
 #[cfg(windows)]
-fn powershell_script(root: &Path, manager: &str, name: &str) -> String {
+fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
     let directory = display_directory(root);
-    let executable = if manager == "bun" {
-        "bun.exe".to_owned()
-    } else {
-        format!("{manager}.cmd")
+    let executable = match spec.manager.as_str() {
+        "bun" => "bun.exe".to_owned(),
+        "flutter" => "flutter.bat".to_owned(),
+        manager => format!("{manager}.cmd"),
     };
     let quote = |value: &str| format!("'{}'", value.replace('\'', "''"));
-    format!("$ErrorActionPreference = 'Stop'; try {{ Set-Location -LiteralPath {}; Write-Host {}; & {} 'run' {}; if ($LASTEXITCODE -ne 0) {{ Write-Host ('Script exited with code ' + $LASTEXITCODE) -ForegroundColor Red }} }} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}", quote(&directory), quote(&format!("{manager} run {name}")), quote(&executable), quote(name))
+    let quoted_args = spec
+        .args
+        .iter()
+        .map(|arg| quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("$ErrorActionPreference = 'Stop'; try {{ Set-Location -LiteralPath {}; Write-Host {}; & {} {}; if ($LASTEXITCODE -ne 0) {{ Write-Host ('Script exited with code ' + $LASTEXITCODE) -ForegroundColor Red }} }} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}", quote(&directory), quote(&spec.display), quote(&executable), quoted_args)
 }
 
 #[cfg(windows)]
@@ -189,7 +296,7 @@ fn encoded_powershell_args(script: &str, keep_open: bool) -> String {
 }
 
 #[cfg(windows)]
-fn terminal_command_with_flags(root: &Path, manager: &str, name: &str, flags: u32) -> Command {
+fn terminal_command_with_flags(root: &Path, spec: &LaunchSpec, flags: u32) -> Command {
     use std::os::windows::process::CommandExt;
     let mut command = Command::new(powershell_executable());
     command
@@ -198,7 +305,7 @@ fn terminal_command_with_flags(root: &Path, manager: &str, name: &str, flags: u3
             "-NoProfile",
             "-NoExit",
             "-Command",
-            &powershell_script(root, manager, name),
+            &powershell_script(root, spec),
         ])
         .current_dir(root)
         .stdin(Stdio::null())
@@ -209,11 +316,10 @@ fn terminal_command_with_flags(root: &Path, manager: &str, name: &str, flags: u3
 }
 
 #[cfg(windows)]
-fn terminal_command(root: &Path, manager: &str, name: &str) -> Command {
+fn terminal_command(root: &Path, spec: &LaunchSpec) -> Command {
     terminal_command_with_flags(
         root,
-        manager,
-        name,
+        spec,
         CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
     )
 }
@@ -306,36 +412,41 @@ fn launch_via_desktop_shell(
 }
 
 #[cfg(not(windows))]
-fn shell_script(root: &Path, manager: &str, name: &str) -> String {
+fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+    let quoted_args = spec
+        .args
+        .iter()
+        .map(|arg| quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
-        "cd -- {} && {} run {}; exec \"${{SHELL:-/bin/sh}}\"",
+        "cd -- {} && {} {}; exec \"${{SHELL:-/bin/sh}}\"",
         quote(&root.to_string_lossy()),
-        quote(manager),
-        quote(name)
+        quote(&spec.manager),
+        quoted_args
     )
 }
 
-fn launch_terminal(root: &Path, manager: &str, name: &str) -> Result<(), String> {
+fn launch_terminal(root: &Path, spec: &LaunchSpec) -> Result<(), String> {
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let script = powershell_script(root, manager, name);
+        let script = powershell_script(root, spec);
         let args = encoded_powershell_args(&script, true);
         let directory = display_directory(root);
         let executable = powershell_executable();
         if launch_via_desktop_shell(&executable, &args, &directory, SW_SHOWNORMAL.0).is_ok() {
             return Ok(());
         }
-        match terminal_command(root, manager, name).spawn() {
+        match terminal_command(root, spec).spawn() {
             Ok(_) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                 // Fall back when the current Job Object forbids CREATE_BREAKAWAY_FROM_JOB
                 // and no desktop Explorer shell is available.
                 terminal_command_with_flags(
                     root,
-                    manager,
-                    name,
+                    spec,
                     CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP,
                 )
                 .spawn()
@@ -347,7 +458,7 @@ fn launch_terminal(root: &Path, manager: &str, name: &str) -> Result<(), String>
     }
     #[cfg(target_os = "macos")]
     {
-        let script = shell_script(root, manager, name);
+        let script = shell_script(root, spec);
         let escaped = script.replace('\\', "\\\\").replace('"', "\\\"");
         let command =
             format!("tell application \"Terminal\"\nactivate\ndo script \"{escaped}\"\nend tell");
@@ -362,7 +473,7 @@ fn launch_terminal(root: &Path, manager: &str, name: &str) -> Result<(), String>
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let script = shell_script(root, manager, name);
+        let script = shell_script(root, spec);
         for terminal in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
             let mut command = Command::new(terminal);
             if terminal == "gnome-terminal" {
@@ -394,8 +505,8 @@ pub fn run_script(
     expected_manager: &str,
 ) -> Result<(), String> {
     let root = crate::git::repository_root(path)?;
-    let manager = validate_run(&root, name, expected_command, expected_manager)?;
-    launch_terminal(&root, &manager, name)
+    let spec = validate_run(&root, name, expected_command, expected_manager)?;
+    launch_terminal(&root, &spec)
 }
 
 #[cfg(test)]
@@ -421,6 +532,7 @@ mod tests {
         );
         let info = read_at(root).unwrap();
         assert!(info.package_found);
+        assert_eq!(info.manifest_file, "package.json");
         assert_eq!(info.manager, "pnpm");
         assert_eq!(
             info.scripts
@@ -483,7 +595,9 @@ mod tests {
             serde_json::json!({"scripts": {"dev": "vite", "tauri:dev": "tauri dev"}}),
         );
         assert_eq!(
-            validate_run(root, "tauri:dev", "tauri dev", "npm").unwrap(),
+            validate_run(root, "tauri:dev", "tauri dev", "npm")
+                .unwrap()
+                .manager,
             "npm"
         );
         assert!(validate_run(root, "dev", "old command", "npm").is_err());
@@ -503,11 +617,69 @@ mod tests {
         assert!(validate_script_name("开发:本地").is_ok());
     }
 
+    #[test]
+    fn detects_flutter_pubspec_and_skips_plain_dart_packages() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(
+            root.join("pubspec.yaml"),
+            "name: dart_cli\nenvironment:\n  sdk: ^3.11.0\n",
+        )
+        .unwrap();
+        assert!(!read_at(root).unwrap().package_found);
+
+        fs::write(
+            root.join("pubspec.yaml"),
+            "\u{feff}name: demo\ndependencies:\n  flutter:\n    sdk: flutter\n",
+        )
+        .unwrap();
+        let without_android = read_at(root).unwrap();
+        assert!(without_android.package_found);
+        assert_eq!(without_android.manifest_file, "pubspec.yaml");
+        assert_eq!(without_android.manager, "flutter");
+        assert!(!without_android
+            .scripts
+            .iter()
+            .any(|script| script.name == "build:apk"));
+
+        fs::create_dir(root.join("android")).unwrap();
+        let with_android = read_at(root).unwrap();
+        assert_eq!(
+            with_android
+                .scripts
+                .iter()
+                .map(|script| script.name.as_str())
+                .collect::<Vec<_>>(),
+            ["run", "run:release", "devices", "build:apk", "pub:get", "clean", "test"]
+        );
+        assert_eq!(with_android.scripts[0].command, "flutter run");
+        assert_eq!(with_android.scripts[1].command, "flutter run --release");
+
+        let spec = validate_run(root, "run:release", "flutter run --release", "flutter").unwrap();
+        assert_eq!(spec.manager, "flutter");
+        assert_eq!(spec.args, vec!["run", "--release"]);
+        assert_eq!(spec.display, "flutter run --release");
+        assert!(validate_run(root, "run:release", "flutter run", "flutter").is_err());
+        assert!(validate_run(root, "unknown", "flutter unknown", "flutter").is_err());
+
+        // package.json takes priority when both manifests exist.
+        manifest(root, serde_json::json!({"scripts": {"dev": "vite"}}));
+        let both = read_at(root).unwrap();
+        assert_eq!(both.manifest_file, "package.json");
+        assert_eq!(both.manager, "npm");
+
+        // Invalid UTF-8 pubspec.yaml reports an error when package.json is absent.
+        fs::remove_file(root.join("package.json")).unwrap();
+        fs::write(root.join("pubspec.yaml"), [0xff, 0xfe]).unwrap();
+        assert!(read_at(root).unwrap_err().contains("UTF-8"));
+    }
+
     #[cfg(windows)]
     #[test]
     fn powershell_uses_literal_directory_and_keeps_terminal_open() {
         let root = Path::new("C:\\work\\project's & demo");
-        let command = terminal_command(root, "pnpm", "tauri:dev");
+        let spec = resolve_launch_spec("pnpm", "tauri:dev").unwrap();
+        let command = terminal_command(root, &spec);
         let args = command
             .get_args()
             .map(|value| value.to_string_lossy().into_owned())
@@ -522,10 +694,15 @@ mod tests {
             .unwrap()
             .contains("& 'pnpm.cmd' 'run' 'tauri:dev'"));
         assert_eq!(command.get_current_dir(), Some(root));
+        let bun_spec = resolve_launch_spec("bun", "dev").unwrap();
         assert!(
-            powershell_script(Path::new("\\\\?\\UNC\\server\\share"), "bun", "dev")
+            powershell_script(Path::new("\\\\?\\UNC\\server\\share"), &bun_spec)
                 .contains("'\\\\server\\share'")
         );
+        let flutter_spec = resolve_launch_spec("flutter", "run:release").unwrap();
+        let flutter_ps = powershell_script(root, &flutter_spec);
+        assert!(flutter_ps.contains("Write-Host 'flutter run --release'"));
+        assert!(flutter_ps.contains("& 'flutter.bat' 'run' '--release'"));
     }
 
     #[cfg(windows)]
@@ -539,13 +716,14 @@ mod tests {
             &root,
             serde_json::json!({"name": "easygit-script-test", "version": "1.0.0", "scripts": {"verify:cwd": "node -e \"require('fs').writeFileSync('script-ran.txt', process.cwd())\""}}),
         );
+        let spec = resolve_launch_spec("npm", "verify:cwd").unwrap();
         let mut command = Command::new("powershell.exe");
         command
             .args([
                 "-NoLogo",
                 "-NoProfile",
                 "-Command",
-                &powershell_script(&root, "npm", "verify:cwd"),
+                &powershell_script(&root, &spec),
             ])
             .env("npm_config_update_notifier", "false")
             .creation_flags(0x08000000);
@@ -574,7 +752,8 @@ mod tests {
     #[test]
     fn encoded_powershell_args_roundtrip_unicode_and_special_characters() {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let script = powershell_script(Path::new("C:\\项目\\O'Brien & demo"), "pnpm", "dev:local");
+        let spec = resolve_launch_spec("pnpm", "dev:local").unwrap();
+        let script = powershell_script(Path::new("C:\\项目\\O'Brien & demo"), &spec);
         let args = encoded_powershell_args(&script, true);
         let encoded = args
             .strip_prefix("-NoLogo -NoProfile -NoExit -EncodedCommand ")

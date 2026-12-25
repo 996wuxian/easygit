@@ -111,6 +111,27 @@ describe('项目脚本面板', () => {
     expect(host.textContent).toContain('已打开终端：pnpm run tauri:dev');
   });
 
+  it('支持展示并启动 Flutter 项目的 pubspec.yaml 脚本', async () => {
+    const flutterInfo: ProjectScriptsInfo = {
+      packageFound: true,
+      manifestFile: 'pubspec.yaml',
+      manager: 'flutter',
+      scripts: [
+        { name: 'run', command: 'flutter run' },
+        { name: 'run:release', command: 'flutter run --release' },
+      ],
+    };
+    vi.mocked(project.scripts).mockResolvedValueOnce(flutterInfo);
+    await render();
+    expect(host.querySelector('.project-scripts-toolbar')?.textContent).toContain('pubspec.yaml');
+    expect(host.querySelector('.project-scripts-toolbar')?.textContent).toContain('flutter');
+    expect(button('运行脚本 run:release').getAttribute('aria-description')).toBe('在终端运行 flutter run --release');
+    await click('运行脚本 run:release');
+    expect(project.runScript).toHaveBeenCalledWith(alpha.path, flutterInfo.scripts[1], 'flutter');
+    expect(notify).toHaveBeenCalledWith('已打开终端执行 flutter run --release');
+    expect(host.textContent).toContain('已打开终端：flutter run --release');
+  });
+
   it('启动期间防止重复点击，失败后允许重试并提示错误', async () => {
     let reject!: (error: Error) => void;
     vi.mocked(project.runScript).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));

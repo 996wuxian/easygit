@@ -25,7 +25,8 @@ export interface FileSearchBatch {
 }
 
 export interface ProjectScript { name: string; command: string }
-export interface ProjectScriptsInfo { packageFound: boolean; manager: 'npm' | 'pnpm' | 'yarn' | 'bun'; scripts: ProjectScript[] }
+export type ProjectScriptManager = 'npm' | 'pnpm' | 'yarn' | 'bun' | 'flutter';
+export interface ProjectScriptsInfo { packageFound: boolean; manifestFile?: string; manager: ProjectScriptManager; scripts: ProjectScript[] }
 export const project = {
   search: (request: FileSearchRequest) => invokeCommand<FileSearchBatch>('search_project_files', { request }),
   cancelSearch: (client: string, generation: number) => invokeCommand<void>('cancel_project_search', { client, generation }),
