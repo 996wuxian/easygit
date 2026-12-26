@@ -1,6 +1,6 @@
 import { Component, type ReactNode, type RefObject, type UIEventHandler, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { imageSizeLabel } from '../files/imagePreview';
-import type { MarkdownDiffSide } from './markdownDiff';
+import type { MarkdownDiffSide, MarkdownUnifiedDiff } from './markdownDiff';
 import './preview.css';
 
 const Pdf = lazy(() => import('./PdfPreview'));
@@ -80,14 +80,18 @@ export function FilePreview({
   label = file,
   markdownVariant,
   markdownDiffSide,
+  markdownUnifiedDiff,
+  collapseContext,
   scrollRef,
   onScroll,
 }: {
   asset: PreviewAsset;
   file: string;
   label?: string;
-  markdownVariant?: 'document' | 'diff' | 'split';
+  markdownVariant?: 'document' | 'diff' | 'split' | 'unified';
   markdownDiffSide?: MarkdownDiffSide;
+  markdownUnifiedDiff?: MarkdownUnifiedDiff;
+  collapseContext?: boolean;
   scrollRef?: RefObject<HTMLElement | null>;
   onScroll?: UIEventHandler<HTMLElement>;
 }) {
@@ -101,7 +105,7 @@ export function FilePreview({
         : mime.startsWith('video/') ? <video src={url} aria-label={label} controls preload="metadata" onError={fail} />
         : mime.startsWith('audio/') ? <audio src={url} aria-label={label} controls preload="metadata" onError={fail} />
         : mime.startsWith('image/') ? <ImageView url={url} label={label} fail={fail} />
-        : mime === 'text/markdown' ? <Markdown text={asset.text} blob={blob} variant={markdownVariant} diffSide={markdownDiffSide} scrollRef={scrollRef} onScroll={onScroll} />
+        : mime === 'text/markdown' ? <Markdown text={asset.text} blob={blob} variant={markdownVariant} diffSide={markdownDiffSide} unifiedDiff={markdownUnifiedDiff} collapseContext={collapseContext} scrollRef={scrollRef} onScroll={onScroll} />
         : blob && (mime === 'application/pdf' ? <Pdf blob={blob} /> : <Document blob={blob} file={file} />)}
     </Suspense></PreviewBoundary>
     {external && (failed || !mime.startsWith('image/')) && <OpenCopy blob={blob} file={file} />}

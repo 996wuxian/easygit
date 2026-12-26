@@ -18,6 +18,7 @@ import {
   IconAlertTriangle,
   IconBulb,
   IconCheck,
+  IconChevronsDown,
   IconCopy,
   IconExternalLink,
   IconFlame,
@@ -27,10 +28,13 @@ import {
 } from '@tabler/icons-react';
 import { highlightCode, normalizeLanguage } from './codeHighlight';
 import {
+  buildUnifiedDisplayEntries,
   MAX_MARKDOWN_BYTES,
   parseFrontmatter,
   type MarkdownDiffSide,
   type MarkdownDiffStatus,
+  type MarkdownUnifiedDiff,
+  type MarkdownUnifiedDisplayEntry,
   type ParsedFrontmatter,
 } from './markdownDiff';
 import './markdown.css';
@@ -38,8 +42,10 @@ import './markdown.css';
 export interface MarkdownPreviewProps {
   text?: string;
   blob?: Blob;
-  variant?: 'document' | 'diff' | 'split';
+  variant?: 'document' | 'diff' | 'split' | 'unified';
   diffSide?: MarkdownDiffSide;
+  unifiedDiff?: MarkdownUnifiedDiff;
+  collapseContext?: boolean;
   scrollRef?: RefObject<HTMLElement | null>;
   onScroll?: UIEventHandler<HTMLElement>;
 }
@@ -155,18 +161,27 @@ function parseAlertChildren(children: ReactNode): { kind: AlertKind; content: Re
   return { kind, content: nextNodes };
 }
 
-function FrontmatterCard({ frontmatter, status }: { frontmatter: ParsedFrontmatter; status?: MarkdownDiffStatus }) {
+function FrontmatterCard({
+  frontmatter,
+  status,
+  badgeLabel,
+}: {
+  frontmatter: ParsedFrontmatter;
+  status?: MarkdownDiffStatus;
+  badgeLabel?: string;
+}) {
   const diffClass = status && status !== 'unchanged' ? ` md-diff-block md-diff-block--${status}` : '';
   return <section
     className={`md-frontmatter${diffClass}`}
     aria-label="文档属性"
     data-diff-status={status && status !== 'unchanged' ? status : undefined}
+    data-diff-change={status && status !== 'unchanged' ? 'true' : undefined}
   >
     <div className="md-frontmatter-header">
       <IconTag size={12} aria-hidden="true" />
       <span>文档属性</span>
       {status && status !== 'unchanged' && (
-        <span className={`md-diff-badge md-diff-badge--${status}`}>{DIFF_STATUS_LABEL[status]}</span>
+        <span className={`md-diff-badge md-diff-badge--${status}`}>{badgeLabel ?? DIFF_STATUS_LABEL[status]}</span>
       )}
     </div>
     <dl className="md-frontmatter-grid">
@@ -266,19 +281,64 @@ function groupDiffBlocks(diffSide: MarkdownDiffSide): GroupedDiffSegment[] {
   return segments;
 }
 
+type GroupedUnifiedNode =
+  | { kind: 'unchanged'; id: string; markdown: string }
+  | { kind: 'collapsed'; id: string; count: number }
+  | { kind: 'added'; id: string; markdown: string }
+  | { kind: 'removed'; id: string; markdown: string }
+  | { kind: 'changed'; id: string; originalMarkdown: string; modifiedMarkdown: string };
+
+function groupUnifiedEntries(entries: MarkdownUnifiedDisplayEntry[]): GroupedUnifiedNode[] {
+  const nodes: GroupedUnifiedNode[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'collapsed') {
+      nodes.push({ kind: 'collapsed', id: entry.id, count: entry.items.length });
+      continue;
+    }
+    const { item } = entry;
+    if (item.status === 'unchanged') {
+      const last = nodes[nodes.length - 1];
+      if (last && last.kind === 'unchanged') {
+        last.markdown = `${last.markdown}\n\n${item.markdown}`;
+      } else {
+        nodes.push({ kind: 'unchanged', id: item.id, markdown: item.markdown });
+      }
+    } else if (item.status === 'added') {
+      nodes.push({ kind: 'added', id: item.id, markdown: item.markdown });
+    } else if (item.status === 'removed') {
+      nodes.push({ kind: 'removed', id: item.id, markdown: item.markdown });
+    } else {
+      nodes.push({
+        kind: 'changed',
+        id: item.id,
+        originalMarkdown: item.originalMarkdown,
+        modifiedMarkdown: item.modifiedMarkdown,
+      });
+    }
+  }
+  return nodes;
+}
+
 export default function MarkdownPreview({
   text,
   blob,
   variant = 'document',
   diffSide,
+  unifiedDiff,
+  collapseContext = true,
   scrollRef,
   onScroll,
 }: MarkdownPreviewProps) {
   const [content, setContent] = useState('');
   const [readError, setReadError] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
-    if (diffSide || text !== undefined) return;
+    setExpandedGroups(new Set());
+  }, [unifiedDiff, collapseContext]);
+
+  useEffect(() => {
+    if (diffSide || unifiedDiff || text !== undefined) return;
     if (!blob || blob.size > MAX_MARKDOWN_BYTES) return;
     let active = true;
     setReadError(false);
@@ -287,19 +347,26 @@ export default function MarkdownPreview({
       () => { if (active) { setReadError(true); setContent('读取 Markdown 失败'); } },
     );
     return () => { active = false; };
-  }, [blob, text, diffSide]);
+  }, [blob, text, diffSide, unifiedDiff]);
 
   const rawText = text ?? content;
-  const parsed = useMemo(() => (diffSide ? null : parseFrontmatter(rawText)), [diffSide, rawText]);
+  const parsed = useMemo(() => (diffSide || unifiedDiff ? null : parseFrontmatter(rawText)), [diffSide, unifiedDiff, rawText]);
   const groupedSegments = useMemo(() => (diffSide ? groupDiffBlocks(diffSide) : null), [diffSide]);
+  const unifiedNodes = useMemo(() => {
+    if (!unifiedDiff) return null;
+    const { entries } = buildUnifiedDisplayEntries(unifiedDiff.items, collapseContext, expandedGroups);
+    return groupUnifiedEntries(entries);
+  }, [unifiedDiff, collapseContext, expandedGroups]);
 
-  if (!diffSide && blob && blob.size > MAX_MARKDOWN_BYTES) {
+  if (!diffSide && !unifiedDiff && blob && blob.size > MAX_MARKDOWN_BYTES) {
     return <p role="alert" className="md-status-message">Markdown 超过 2 MiB，请使用源码视图。</p>;
   }
 
-  const isEmpty = diffSide
-    ? !diffSide.frontmatter && diffSide.blocks.length === 0
-    : !readError && rawText.trim().length === 0;
+  const isEmpty = unifiedDiff
+    ? !unifiedDiff.frontmatter && unifiedDiff.items.length === 0
+    : diffSide
+      ? !diffSide.frontmatter && diffSide.blocks.length === 0
+      : !readError && rawText.trim().length === 0;
 
   return <article
     ref={scrollRef}
@@ -309,6 +376,63 @@ export default function MarkdownPreview({
     <div className="md-prose">
       {isEmpty ? (
         <p className="md-empty-hint">此 Markdown 文件暂无内容。</p>
+      ) : unifiedDiff && unifiedNodes ? (
+        <>
+          {unifiedDiff.frontmatter && (
+            unifiedDiff.frontmatter.status === 'changed' ? (
+              <div className="md-diff-pair" data-diff-status="changed" data-diff-change="true">
+                <FrontmatterCard frontmatter={unifiedDiff.frontmatter.original} status="removed" badgeLabel="修改前" />
+                <FrontmatterCard frontmatter={unifiedDiff.frontmatter.modified} status="added" badgeLabel="修改后" />
+              </div>
+            ) : unifiedDiff.frontmatter.status === 'removed' ? (
+              <FrontmatterCard frontmatter={unifiedDiff.frontmatter.original} status="removed" />
+            ) : (
+              <FrontmatterCard frontmatter={unifiedDiff.frontmatter.modified} status={unifiedDiff.frontmatter.status} />
+            )
+          )}
+          {unifiedNodes.map(node => {
+            if (node.kind === 'collapsed') {
+              return <button
+                key={node.id}
+                type="button"
+                className="md-diff-fold"
+                onClick={() => setExpandedGroups(prev => new Set(prev).add(node.id))}
+              >
+                <IconChevronsDown size={14} aria-hidden="true" />
+                <span>展开 {node.count} 段未改动内容</span>
+              </button>;
+            }
+            if (node.kind === 'unchanged') {
+              return <div key={node.id} className="md-diff-segment">
+                {renderMarkdownSegment(node.markdown, unifiedDiff.modifiedRefDefs)}
+              </div>;
+            }
+            if (node.kind === 'changed') {
+              return <div key={node.id} className="md-diff-pair" data-diff-status="changed" data-diff-change="true">
+                <div className="md-diff-block md-diff-block--removed md-diff-pair-part">
+                  <span className="md-diff-badge md-diff-badge--removed">修改前</span>
+                  {renderMarkdownSegment(node.originalMarkdown, unifiedDiff.originalRefDefs)}
+                </div>
+                <div className="md-diff-block md-diff-block--added md-diff-pair-part">
+                  <span className="md-diff-badge md-diff-badge--added">修改后</span>
+                  {renderMarkdownSegment(node.modifiedMarkdown, unifiedDiff.modifiedRefDefs)}
+                </div>
+              </div>;
+            }
+            const refDefs = node.kind === 'removed' ? unifiedDiff.originalRefDefs : unifiedDiff.modifiedRefDefs;
+            return <div
+              key={node.id}
+              className={`md-diff-block md-diff-block--${node.kind}`}
+              data-diff-status={node.kind}
+              data-diff-change="true"
+            >
+              <span className={`md-diff-badge md-diff-badge--${node.kind}`}>
+                {DIFF_STATUS_LABEL[node.kind]}
+              </span>
+              {renderMarkdownSegment(node.markdown, refDefs)}
+            </div>;
+          })}
+        </>
       ) : diffSide && groupedSegments ? (
         <>
           {diffSide.frontmatter && (
@@ -324,6 +448,7 @@ export default function MarkdownPreview({
               key={segment.id}
               className={`md-diff-block md-diff-block--${segment.status}`}
               data-diff-status={segment.status}
+              data-diff-change="true"
             >
               <span className={`md-diff-badge md-diff-badge--${segment.status}`}>
                 {DIFF_STATUS_LABEL[segment.status]}

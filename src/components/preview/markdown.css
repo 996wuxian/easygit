@@ -130,6 +130,17 @@
   max-width: none;
 }
 
+.markdown-preview--unified {
+  padding: 18px 24px 32px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.markdown-preview--unified .md-prose {
+  max-width: 860px;
+  margin: 0 auto;
+}
+
 .md-prose > :first-child,
 .md-diff-segment > :first-child,
 .md-diff-block > :nth-child(2) {
@@ -641,9 +652,53 @@
   color: var(--md-diff-chg-text);
 }
 
+/* Unified diff pair & collapsed context fold */
+.md-diff-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0.7em -8px;
+}
+
+.md-diff-pair > .md-diff-block,
+.md-diff-pair > .md-frontmatter {
+  margin: 0;
+}
+
+.md-diff-pair > .md-diff-pair-part:first-child {
+  border-radius: 8px 8px 3px 3px;
+}
+
+.md-diff-pair > .md-diff-pair-part:last-child {
+  border-radius: 3px 3px 8px 8px;
+}
+
+.md-diff-fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0.75em 0;
+  padding: 6px 12px;
+  border: 1px dashed var(--md-border-strong);
+  border-radius: 8px;
+  background: var(--md-surface);
+  color: var(--md-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.md-diff-fold:hover {
+  border-color: var(--md-link);
+  background: color-mix(in srgb, var(--md-link) 6%, var(--md-surface));
+  color: var(--md-link);
+}
+
 @media (max-width: 720px) {
   .markdown-preview--document,
-  .markdown-preview--split {
-    padding: 16px 18px 28px;
+  .markdown-preview--split,
+  .markdown-preview--unified {
+    padding: 14px 16px 24px;
   }
 }

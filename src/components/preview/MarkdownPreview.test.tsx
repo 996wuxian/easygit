@@ -7,7 +7,7 @@ import { DiffPanel } from '../diff/DiffPanel';
 import { FileContent } from '../files/FileContent';
 import MarkdownPreview from './MarkdownPreview';
 import { highlightCode, normalizeLanguage } from './codeHighlight';
-import { diffMarkdownDocuments, parseFrontmatter } from './markdownDiff';
+import { buildUnifiedDisplayEntries, diffMarkdownDocuments, parseFrontmatter } from './markdownDiff';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -107,6 +107,23 @@ describe('Markdown 块级差异与 Frontmatter', () => {
     expect(diff.stats.added).toBeGreaterThanOrEqual(1);
     expect(diff.original.blocks.some(block => block.status === 'unchanged' && block.markdown.includes('# 文档标题'))).toBe(true);
     expect(diff.modified.blocks.some(block => block.status === 'added' && block.markdown.includes('额外新增的一段'))).toBe(true);
+    expect(diff.unified.frontmatter?.status).toBe('changed');
+    expect(diff.unified.items.some(item => item.status === 'changed')).toBe(true);
+    expect(diff.unified.items.some(item => item.status === 'added')).toBe(true);
+  });
+
+  it('在长文档统一差异中自动折叠多段未改动上下文并支持按组展开', () => {
+    const unchanged = Array.from({ length: 6 }, (_, i) => `段落 ${i + 1}`).join('\n\n');
+    const diff = diffMarkdownDocuments(unchanged, `${unchanged}\n\n新增末尾段落`);
+    const collapsed = buildUnifiedDisplayEntries(diff.unified.items, true, new Set());
+    expect(collapsed.hasCollapsible).toBe(true);
+    const foldEntry = collapsed.entries.find(entry => entry.kind === 'collapsed');
+    expect(foldEntry?.kind).toBe('collapsed');
+    if (foldEntry?.kind === 'collapsed') {
+      expect(foldEntry.items.length).toBe(5);
+      const expanded = buildUnifiedDisplayEntries(diff.unified.items, true, new Set([foldEntry.id]));
+      expect(expanded.entries.some(entry => entry.kind === 'collapsed')).toBe(false);
+    }
   });
 });
 
@@ -162,11 +179,12 @@ describe('Markdown 预览渲染与编辑器分屏', () => {
     expect(copyButton.textContent).toContain('已复制');
   });
 
-  it('在代码差异中对 Markdown 显示块级变更高亮与文档预览切换文案', async () => {
+  it('在代码差异中默认以单栏统一差异呈现 Markdown，支持折叠展开与切换左右对照', async () => {
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:md-preview');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const prefix = ['# 标题', '第一段未改动', '第二段未改动', '第三段未改动', '第四段未改动'].join('\n\n');
     vi.spyOn(git, 'fileMedia').mockImplementation(async (_path, _file, _staged, original) =>
-      toBuffer(original ? '# 标题\n\n旧内容' : '# 标题\n\n新内容\n\n新增说明'));
+      toBuffer(original ? `${prefix}\n\n旧内容` : `${prefix}\n\n新内容\n\n新增说明`));
     vi.spyOn(git, 'diff').mockResolvedValue('@@ -1,3 +1,5 @@\n # 标题\n-\n-旧内容\n+\n+新内容\n+\n+新增说明\n');
     vi.spyOn(git, 'blame').mockResolvedValue({ original: null, modified: null });
 
@@ -183,11 +201,26 @@ describe('Markdown 预览渲染与编辑器分屏', () => {
     // Allow lazy MarkdownPreview and Blob.text() promises to settle.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-    expect(host.querySelector('.media-diff--markdown')).not.toBeNull();
-    expect(host.querySelectorAll('.md-diff-block--changed').length).toBeGreaterThanOrEqual(2);
-    expect(host.querySelectorAll('.md-diff-block--added').length).toBeGreaterThanOrEqual(1);
+    // 默认单栏统一视图
+    expect(host.querySelector('.media-diff--markdown-unified')).not.toBeNull();
+    expect(host.querySelector('.md-diff-pair')).not.toBeNull();
+    expect(host.querySelectorAll('.md-diff-block--added').length).toBeGreaterThanOrEqual(2);
     expect(host.querySelector('.media-md-pill--added')?.textContent).toContain('+1');
 
+    // 自动折叠长段未改动上下文，并可展开
+    const foldBtn = host.querySelector<HTMLButtonElement>('.md-diff-fold')!;
+    expect(foldBtn).not.toBeNull();
+    expect(foldBtn.textContent).toContain('未改动内容');
+    await act(async () => foldBtn.click());
+    expect(host.querySelector('.md-diff-fold')).toBeNull();
+
+    // 切换到左右对照模式
+    const splitBtn = [...host.querySelectorAll('.media-md-layout-switch button')].find(btn => btn.textContent === '左右') as HTMLButtonElement;
+    await act(async () => splitBtn.click());
+    expect(host.querySelector('.media-diff--markdown-split')).not.toBeNull();
+    expect(host.querySelectorAll('.media-md-split-grid .media-version--markdown')).toHaveLength(2);
+
+    // 切换到源码差异与返回文档预览
     const switchBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('查看源码差异'))!;
     await act(async () => switchBtn.click());
     expect([...host.querySelectorAll('button')].some(btn => btn.textContent?.includes('返回文档预览'))).toBe(true);

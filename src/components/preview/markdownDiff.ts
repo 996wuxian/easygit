@@ -29,9 +29,33 @@ export interface MarkdownDiffStats {
   unchanged: number;
 }
 
+export type MarkdownUnifiedFrontmatter =
+  | { status: 'unchanged'; modified: ParsedFrontmatter }
+  | { status: 'added'; modified: ParsedFrontmatter }
+  | { status: 'removed'; original: ParsedFrontmatter }
+  | { status: 'changed'; original: ParsedFrontmatter; modified: ParsedFrontmatter };
+
+export type MarkdownUnifiedItem =
+  | { id: string; status: 'unchanged'; markdown: string }
+  | { id: string; status: 'added'; markdown: string }
+  | { id: string; status: 'removed'; markdown: string }
+  | { id: string; status: 'changed'; originalMarkdown: string; modifiedMarkdown: string };
+
+export interface MarkdownUnifiedDiff {
+  frontmatter: MarkdownUnifiedFrontmatter | null;
+  items: MarkdownUnifiedItem[];
+  originalRefDefs: string;
+  modifiedRefDefs: string;
+}
+
+export type MarkdownUnifiedDisplayEntry =
+  | { kind: 'item'; item: MarkdownUnifiedItem }
+  | { kind: 'collapsed'; id: string; items: Extract<MarkdownUnifiedItem, { status: 'unchanged' }>[] };
+
 export interface MarkdownDiffResult {
   original: MarkdownDiffSide;
   modified: MarkdownDiffSide;
+  unified: MarkdownUnifiedDiff;
   stats: MarkdownDiffStats;
 }
 
@@ -341,6 +365,7 @@ export function diffMarkdownDocuments(beforeText: string, afterText: string): Ma
 
   const originalBlocks: MarkdownDiffBlock[] = [];
   const modifiedBlocks: MarkdownDiffBlock[] = [];
+  const unifiedItems: MarkdownUnifiedItem[] = [];
 
   let cursor = 0;
   let seq = 0;
@@ -349,6 +374,7 @@ export function diffMarkdownDocuments(beforeText: string, afterText: string): Ma
     if (op.type === 'equal') {
       originalBlocks.push({ id: `orig-${seq}`, markdown: op.original, status: 'unchanged' });
       modifiedBlocks.push({ id: `mod-${seq}`, markdown: op.modified, status: 'unchanged' });
+      unifiedItems.push({ id: `uni-${seq}`, status: 'unchanged', markdown: op.modified });
       stats.unchanged += 1;
       seq += 1;
       cursor += 1;
@@ -369,19 +395,38 @@ export function diffMarkdownDocuments(beforeText: string, afterText: string): Ma
     for (let k = 0; k < paired; k += 1) {
       originalBlocks.push({ id: `orig-${seq}`, markdown: removedRun[k], status: 'changed' });
       modifiedBlocks.push({ id: `mod-${seq}`, markdown: addedRun[k], status: 'changed' });
+      unifiedItems.push({
+        id: `uni-${seq}`,
+        status: 'changed',
+        originalMarkdown: removedRun[k],
+        modifiedMarkdown: addedRun[k],
+      });
       stats.changed += 1;
       seq += 1;
     }
     for (let k = paired; k < removedRun.length; k += 1) {
       originalBlocks.push({ id: `orig-${seq}`, markdown: removedRun[k], status: 'removed' });
+      unifiedItems.push({ id: `uni-${seq}`, status: 'removed', markdown: removedRun[k] });
       stats.removed += 1;
       seq += 1;
     }
     for (let k = paired; k < addedRun.length; k += 1) {
       modifiedBlocks.push({ id: `mod-${seq}`, markdown: addedRun[k], status: 'added' });
+      unifiedItems.push({ id: `uni-${seq}`, status: 'added', markdown: addedRun[k] });
       stats.added += 1;
       seq += 1;
     }
+  }
+
+  let unifiedFrontmatter: MarkdownUnifiedFrontmatter | null = null;
+  if (beforeParsed.frontmatter && afterParsed.frontmatter) {
+    unifiedFrontmatter = fmBeforeStatus === 'changed'
+      ? { status: 'changed', original: beforeParsed.frontmatter, modified: afterParsed.frontmatter }
+      : { status: 'unchanged', modified: afterParsed.frontmatter };
+  } else if (beforeParsed.frontmatter) {
+    unifiedFrontmatter = { status: 'removed', original: beforeParsed.frontmatter };
+  } else if (afterParsed.frontmatter) {
+    unifiedFrontmatter = { status: 'added', modified: afterParsed.frontmatter };
   }
 
   return {
@@ -395,6 +440,62 @@ export function diffMarkdownDocuments(beforeText: string, afterText: string): Ma
       blocks: modifiedBlocks,
       referenceDefs: afterRefDefs,
     },
+    unified: {
+      frontmatter: unifiedFrontmatter,
+      items: unifiedItems,
+      originalRefDefs: beforeRefDefs,
+      modifiedRefDefs: afterRefDefs,
+    },
     stats,
   };
+}
+
+export function buildUnifiedDisplayEntries(
+  items: MarkdownUnifiedItem[],
+  collapseContext: boolean,
+  expandedGroups: ReadonlySet<string>,
+  contextRadius = 1,
+): { entries: MarkdownUnifiedDisplayEntry[]; hasCollapsible: boolean } {
+  const changeIndices: number[] = [];
+  items.forEach((item, index) => {
+    if (item.status !== 'unchanged') changeIndices.push(index);
+  });
+
+  if (!changeIndices.length) {
+    return { entries: items.map(item => ({ kind: 'item', item })), hasCollapsible: false };
+  }
+
+  const visible = new Uint8Array(items.length);
+  for (const idx of changeIndices) {
+    const start = Math.max(0, idx - contextRadius);
+    const end = Math.min(items.length - 1, idx + contextRadius);
+    for (let k = start; k <= end; k += 1) visible[k] = 1;
+  }
+
+  let hasCollapsible = false;
+  const entries: MarkdownUnifiedDisplayEntry[] = [];
+  let i = 0;
+  while (i < items.length) {
+    if (visible[i] === 1) {
+      entries.push({ kind: 'item', item: items[i] });
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < items.length && visible[i] === 0) i += 1;
+    const run = items.slice(start, i) as Extract<MarkdownUnifiedItem, { status: 'unchanged' }>[];
+    if (run.length < 2) {
+      for (const item of run) entries.push({ kind: 'item', item });
+    } else {
+      hasCollapsible = true;
+      const groupId = `fold-${run[0].id}`;
+      if (collapseContext && !expandedGroups.has(groupId)) {
+        entries.push({ kind: 'collapsed', id: groupId, items: run });
+      } else {
+        for (const item of run) entries.push({ kind: 'item', item });
+      }
+    }
+  }
+
+  return { entries, hasCollapsible };
 }
