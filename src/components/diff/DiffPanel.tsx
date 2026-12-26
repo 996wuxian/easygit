@@ -64,7 +64,9 @@ export function DiffPanel({ snapshot, selected, staged, onStagedChange, onSelect
   const preview = mimes.some(Boolean) && sourceKey !== requestKey;
   const media = useMediaDiff(snapshot, staged, versions, preview);
   const mediaSwitch = mimes.some(hasPreviewSource) ? {
-    preview, toggle: () => setSourceKey(preview ? requestKey : null),
+    preview,
+    toggle: () => setSourceKey(preview ? requestKey : null),
+    kind: (mimes.some(mime => mime === 'text/markdown') ? 'markdown' : 'media') as 'markdown' | 'media',
   } : undefined;
   useEffect(() => {
     let cancelled = false;

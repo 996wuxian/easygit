@@ -1,5 +1,6 @@
-import { Component, type ReactNode, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, type ReactNode, type RefObject, type UIEventHandler, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { imageSizeLabel } from '../files/imagePreview';
+import type { MarkdownDiffSide } from './markdownDiff';
 import './preview.css';
 
 const Pdf = lazy(() => import('./PdfPreview'));
@@ -73,7 +74,23 @@ function ImageView({ url, label, fail }: { url: string; label: string; fail: () 
   </div>;
 }
 
-export function FilePreview({ asset, file, label = file }: { asset: PreviewAsset; file: string; label?: string }) {
+export function FilePreview({
+  asset,
+  file,
+  label = file,
+  markdownVariant,
+  markdownDiffSide,
+  scrollRef,
+  onScroll,
+}: {
+  asset: PreviewAsset;
+  file: string;
+  label?: string;
+  markdownVariant?: 'document' | 'diff' | 'split';
+  markdownDiffSide?: MarkdownDiffSide;
+  scrollRef?: RefObject<HTMLElement | null>;
+  onScroll?: UIEventHandler<HTMLElement>;
+}) {
   const { mime, url, blob } = asset;
   const [failed, setFailed] = useState(false);
   const fail = () => setFailed(true);
@@ -84,7 +101,7 @@ export function FilePreview({ asset, file, label = file }: { asset: PreviewAsset
         : mime.startsWith('video/') ? <video src={url} aria-label={label} controls preload="metadata" onError={fail} />
         : mime.startsWith('audio/') ? <audio src={url} aria-label={label} controls preload="metadata" onError={fail} />
         : mime.startsWith('image/') ? <ImageView url={url} label={label} fail={fail} />
-        : mime === 'text/markdown' ? <Markdown text={asset.text} blob={blob} />
+        : mime === 'text/markdown' ? <Markdown text={asset.text} blob={blob} variant={markdownVariant} diffSide={markdownDiffSide} scrollRef={scrollRef} onScroll={onScroll} />
         : blob && (mime === 'application/pdf' ? <Pdf blob={blob} /> : <Document blob={blob} file={file} />)}
     </Suspense></PreviewBoundary>
     {external && (failed || !mime.startsWith('image/')) && <OpenCopy blob={blob} file={file} />}

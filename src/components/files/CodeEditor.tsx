@@ -22,7 +22,15 @@ const highlighting = HighlightStyle.define([
   { tag: tags.comment, class: 'editor-token-comment' },
   { tag: tags.tagName, class: 'editor-token-tag' },
   { tag: tags.attributeName, class: 'editor-token-type' },
+  { tag: [tags.heading1, tags.heading2], class: 'editor-token-heading-major' },
   { tag: tags.heading, class: 'editor-token-heading' },
+  { tag: tags.strong, class: 'editor-token-strong' },
+  { tag: tags.emphasis, class: 'editor-token-emphasis' },
+  { tag: tags.strikethrough, class: 'editor-token-strike' },
+  { tag: tags.quote, class: 'editor-token-quote' },
+  { tag: [tags.link, tags.url], class: 'editor-token-link' },
+  { tag: tags.monospace, class: 'editor-token-code' },
+  { tag: [tags.list, tags.processingInstruction, tags.meta, tags.contentSeparator], class: 'editor-token-meta' },
 ]);
 
 async function language(file: string, references: Extension, follow: (files: string[]) => void): Promise<Extension> {

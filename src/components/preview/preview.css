@@ -13,7 +13,7 @@
 .preview-paper .preview-link { color: var(--primary); }
 .preview-image .file-image-viewport.actual-size { cursor: grab; touch-action: none; }
 .preview-image .file-image-viewport.actual-size:active { cursor: grabbing; }
-.media-version .media-version-body:has(> .shared-preview) { display: flex; align-items: stretch; padding: 0; height: clamp(240px, 45vh, 640px); }
+.media-version .media-version-body:not(.media-version-markdown):has(> .shared-preview) { display: flex; align-items: stretch; padding: 0; height: clamp(240px, 45vh, 640px); }
 .markdown-preview { text-align: left; }
 .markdown-preview > :first-child { margin-top: 0; }
 .media-version .preview-image .file-image-viewport img { max-height: 100%; }

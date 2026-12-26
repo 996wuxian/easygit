@@ -112,7 +112,7 @@ export function useVersionPreview(source: MediaSource, versions: Versions, enabl
   const preview = available && key !== sourceKey;
   const media = useMediaVersions(source, versions, preview);
   const toggle = available && hasPreviewSource(mime)
-    ? { preview, toggle: () => setSourceKey(preview ? key : '') } : undefined;
+    ? { preview, toggle: () => setSourceKey(preview ? key : ''), kind: (mime === 'text/markdown' ? 'markdown' : 'media') as 'markdown' | 'media' } : undefined;
   return { media, toggle, preview };
 }
 
