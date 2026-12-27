@@ -5,6 +5,7 @@ import {
   IconPin, IconPinFilled, IconPinnedOff, IconPlus, IconSettings, IconTrash, IconX,
 } from '@tabler/icons-react';
 import type { RecentRepository } from '../services/useRepository';
+import { useRepositoryChangeCounts } from '../services/useRepositoryChangeCounts';
 import {
   filterWorkspaces, isWorkspacePinned, workspaceGroupOf,
   type WorkspaceFilter, type WorkspaceGroup, type WorkspaceOrganization,
@@ -23,6 +24,7 @@ const MANAGE_GROUPS_VALUE = '__manage_workspace_groups__';
 interface RepositoryBarProps {
   workspaces: RecentRepository[];
   selectedPath: string;
+  selectedCount: number;
   busy: boolean;
   organization: WorkspaceOrganization;
   filter: WorkspaceFilter;
@@ -39,10 +41,11 @@ interface RepositoryBarProps {
 }
 
 export const RepositoryBar = memo(function RepositoryBar({
-  workspaces, selectedPath, busy, organization, filter,
+  workspaces, selectedPath, selectedCount, busy, organization, filter,
   onFilterChange, onTogglePin, onAssignGroup, onManageGroups,
   onOpen, onOpenDirectory, onRemove, onAdd, onMove, actions,
 }: RepositoryBarProps) {
+  const changeCounts = useRepositoryChangeCounts(workspaces, selectedPath, selectedCount);
   const [repositoryTooltip, setRepositoryTooltip] = useState<{
     name: string; path: string; pinned: boolean; group: WorkspaceGroup | null; left: number; top: number;
   } | null>(null);
@@ -326,6 +329,7 @@ export const RepositoryBar = memo(function RepositoryBar({
             const pinned = isWorkspacePinned(organization, item.path);
             const group = workspaceGroupOf(organization, item.path);
             const selected = selectedPath === item.path;
+            const count = changeCounts.get(item.path);
             return <Fragment key={item.path}>
               <div
                 className={`repository-entry ${selected ? 'selected' : ''} ${pinned ? 'pinned' : ''} ${draggingRepository === item.path ? 'dragging' : ''} ${dropTargetRepository === item.path && draggingRepository !== item.path ? 'drag-over' : ''}`}
@@ -337,6 +341,7 @@ export const RepositoryBar = memo(function RepositoryBar({
                 <button
                   className={`repository-item ${selected ? 'selected' : ''}`}
                   aria-label={`打开仓库 ${item.name}`}
+                  aria-description={count ? `${count} 个文件有改动` : undefined}
                   aria-current={selected ? 'page' : undefined}
                   aria-describedby={repositoryTooltip?.path === item.path ? 'repository-tooltip' : undefined}
                   disabled={busy}
@@ -356,6 +361,7 @@ export const RepositoryBar = memo(function RepositoryBar({
                   </span>
                   {pinned && <IconPinFilled className="repository-pin-badge" size={12} aria-hidden="true" />}
                   <span className="repository-item-name">{item.name}</span>
+                  {count && <span className="repository-change-count" aria-hidden="true">{count}</span>}
                 </button>
                 <button className="repository-remove" aria-label={`移除工作区 ${item.name}`} title="从 easygit 移除工作区" disabled={busy} onClick={() => onRemove(item)}><IconX size={14} /></button>
               </div>
@@ -365,7 +371,7 @@ export const RepositoryBar = memo(function RepositoryBar({
         </div>
       </div>
       {hasRepositoryOverflow && <button className="repository-scroll-button" title="向右滚动仓库列表" aria-label="向右滚动仓库列表" disabled={!repositoryScroll.canRight} onClick={() => scrollRepositories(1)}><IconChevronRight size={15} /></button>}
-      {workspaces.length > 0 && <RepositorySwitcher workspaces={workspaces} organization={organization}
+      {workspaces.length > 0 && <RepositorySwitcher workspaces={workspaces} organization={organization} changeCounts={changeCounts}
         selectedPath={selectedPath} busy={busy} onOpen={onOpen} onContextMenu={openContextMenu} />}
       <button className="repository-add-button" title="打开本地仓库 · Ctrl O" aria-label="打开本地仓库" onClick={onAdd}><IconPlus size={16} /></button>
       {actions && <div className="repository-bar-actions">{actions}</div>}

@@ -8,6 +8,7 @@ interface RepositorySwitcherProps {
   workspaces: RecentRepository[];
   organization: WorkspaceOrganization;
   selectedPath: string;
+  changeCounts: ReadonlyMap<string, number>;
   busy: boolean;
   onOpen: (path: string) => void | Promise<void>;
   onContextMenu: (workspace: RecentRepository, event: MouseEvent<HTMLElement>, container: HTMLElement | null) => void;
@@ -51,7 +52,7 @@ export function RepositorySwitcher({ busy, onOpen, ...props }: RepositorySwitche
   </div>;
 }
 
-function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, onChoose, onContextMenu }: Omit<RepositorySwitcherProps, 'busy' | 'onOpen'> & {
+function ProjectPicker({ workspaces, organization, selectedPath, changeCounts, id, onClose, onChoose, onContextMenu }: Omit<RepositorySwitcherProps, 'busy' | 'onOpen'> & {
   id: string; onClose: () => void; onChoose: (path: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -133,7 +134,9 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
               {items.map((item, column) => {
                 const index = start + column;
                 const current = item.path === selectedPath;
+                const count = changeCounts.get(item.path);
                 return <div key={item.path} role="gridcell" id={`${gridId}-${index}`} aria-selected={index === active}
+                  aria-description={count ? `${count} 个文件有改动` : undefined}
                   aria-current={current ? 'page' : undefined} title={item.path} ref={index === active ? activeCell : undefined}
                   className="project-picker-item" onMouseDown={event => event.preventDefault()} onClick={() => onChoose(item.path)}
                   onContextMenu={event => onContextMenu(item, event, picker.current)}>
@@ -145,6 +148,7 @@ function ProjectPicker({ workspaces, organization, selectedPath, id, onClose, on
                   </div>
                   {isWorkspacePinned(organization, item.path) && <IconPinFilled size={13} aria-label="已置顶" />}
                   {current && <IconCheck size={16} aria-label="当前项目" />}
+                  {count && <span className="repository-change-count" aria-hidden="true">{count}</span>}
                 </div>;
               })}
             </div>)}

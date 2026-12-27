@@ -3,14 +3,22 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { emptyRepository, git } from './services/git';
+import { emptyRepository, git, isDesktop } from './services/git';
 
-vi.mock('./services/git', async importOriginal => ({
-  ...await importOriginal<typeof import('./services/git')>(),
-  isDesktop: () => false,
-  git: { stashes: vi.fn(), open: vi.fn(), openDirectory: vi.fn(), diff: vi.fn(), fetch: vi.fn() },
-}));
+vi.mock('./services/git', async importOriginal => {
+  const original = await importOriginal<typeof import('./services/git')>();
+  return {
+    ...original,
+    isDesktop: vi.fn(() => false),
+    git: { ...original.git, bootstrap: vi.fn(), changeCount: vi.fn(), stashes: vi.fn(), open: vi.fn(), openDirectory: vi.fn(), diff: vi.fn(), fetch: vi.fn() },
+  };
+});
 vi.mock('./components/WindowControls', () => ({ WindowControls: () => null }));
+vi.mock('./services/storage', async importOriginal => ({
+  ...await importOriginal<typeof import('./services/storage')>(),
+  appStorage: localStorage,
+  readAiApiKey: () => '',
+}));
 
 const projects = Array.from({ length: 9 }, (_, index) => ({ name: `Project ${index + 1}`, path: `X:/Projects/project-${index + 1}` }));
 let host: HTMLDivElement; let root: Root;
@@ -33,7 +41,10 @@ beforeEach(() => {
   vi.mocked(git.open).mockImplementation(async path => ({ ...emptyRepository(), ...projects.find(project => project.path === path)!, branch: 'main' }));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove(); vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
+});
 
 describe('侧栏菜单标题', () => {
   const tooltip = () => document.querySelector<HTMLElement>('.sidebar-tooltip[role="tooltip"]');
@@ -166,6 +177,54 @@ describe('顶部横向项目列表', () => {
 
   const projectSearch = () => repoBar().querySelector<HTMLInputElement>('input[aria-label="搜索全部项目"]')!;
   const projectOptions = () => Array.from(repoBar().querySelectorAll<HTMLElement>('.project-picker [role="gridcell"]'));
+  const badge = (item: Element) => item.querySelector('.repository-change-count')?.textContent;
+
+  function desktop() {
+    vi.useFakeTimers();
+    vi.mocked(isDesktop).mockReturnValue(true);
+    vi.mocked(git.bootstrap).mockResolvedValue({ gitAvailable: true, gitVersion: 'git', error: null });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  }
+
+  it('列表与切换菜单按路径显示改动数，部分暂存只计一次，干净或不可访问的项目不显示', async () => {
+    desktop();
+    const both = { path: 'both.ts', oldPath: null, indexStatus: 'M', worktreeStatus: 'M',
+      staged: true, unstaged: true, untracked: false, conflicted: false };
+    vi.mocked(git.open).mockResolvedValue({ ...emptyRepository(), ...projects[0], files: [
+      both, { ...both, path: 'staged.ts', unstaged: false, worktreeStatus: ' ' },
+      { ...both, path: 'edited.ts', staged: false, indexStatus: ' ' },
+    ] });
+    vi.mocked(git.changeCount).mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(12).mockResolvedValue(0);
+    await render(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(vi.mocked(git.changeCount).mock.calls).toEqual(projects.slice(1, 4).map(item => [item.path]));
+    await click('切换项目');
+    const tabs = Array.from(repoBar().querySelectorAll('.repository-item'));
+    expect(tabs.map(badge)).toEqual(['3', undefined, '12', undefined]);
+    expect(projectOptions().map(badge)).toEqual(tabs.map(badge));
+    vi.mocked(git.open).mockResolvedValue({ ...emptyRepository(), ...projects[0] });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true })); });
+    expect(badge(tabs[0])).toBeUndefined();
+    expect(badge(projectOptions()[0])).toBeUndefined();
+    await act(async () => { window.dispatchEvent(new Event('blur')); await vi.advanceTimersByTimeAsync(60_000); });
+    expect(git.changeCount).toHaveBeenCalledTimes(3);
+    await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(500); });
+    expect(repoBar().querySelector('.repository-change-count')).toBeNull();
+  });
+
+  it('切换后丢弃旧的后台计数，不覆盖当前项目快照', async () => {
+    desktop();
+    let finish!: (count: number) => void;
+    vi.mocked(git.changeCount).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await render(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(git.changeCount).toHaveBeenCalledWith(projects[1].path);
+    await click('打开仓库 Project 2');
+    await act(async () => { finish(9); });
+    expect(badge(button('打开仓库 Project 2'))).toBeUndefined();
+  });
+
   async function searchProjects(value: string) {
     const input = projectSearch();
     await act(async () => {

@@ -34,6 +34,11 @@ async fn open_repository(path: String) -> Result<RepositorySnapshot, String> {
 }
 
 #[tauri::command]
+async fn repository_change_count(path: String) -> Result<usize, String> {
+    blocking(move || git::repository_change_count(&path)).await
+}
+
+#[tauri::command]
 async fn clone_repository(
     state: tauri::State<'_, git::CloneState>,
     id: String,
@@ -698,6 +703,7 @@ pub fn run() {
             storage::open_data_directory,
             bootstrap,
             open_repository,
+            repository_change_count,
             clone_repository,
             cancel_clone,
             initialize_repository,

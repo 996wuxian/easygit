@@ -101,6 +101,7 @@ export async function invokeCommand<T>(command: string, args?: Record<string, un
 export const git = {
   bootstrap: () => invokeCommand<BootstrapResult>('bootstrap'),
   open: (path: string) => invokeCommand<RepositorySnapshot>('open_repository', { path }),
+  changeCount: (path: string) => invokeCommand<number>('repository_change_count', { path }),
   clone: async (request: Extract<NewRepositoryRequest, { kind: 'clone' }>, onProgress: (update: CloneProgress) => void) => {
     const { Channel } = await import('@tauri-apps/api/core');
     const progress = new Channel<CloneProgress>();

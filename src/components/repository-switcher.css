@@ -1,4 +1,14 @@
 .repository-navigation { position: relative; }
+.repository-change-count {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 10px;
+  background: var(--warning-glow); color: #261800; font: 700 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.repository-entry .repository-change-count {
+  position: absolute; top: -8px; right: 0; box-shadow: 0 0 0 1px var(--bg-card);
+}
+.project-picker-item .repository-change-count { align-self: flex-start; margin-top: 6px; }
 .repository-switcher { flex: 0 0 auto; }
 .repository-switch-trigger {
   display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 11px;

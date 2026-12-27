@@ -416,6 +416,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
     try { await git.openDirectory(directory); }
     catch (error) { notify(`无法打开项目文件夹：${String(error)}`, true); }
   }
+  const changedFileCount = useMemo(() => new Set(snapshot.files.map(file => file.path)).size, [snapshot.files]);
   const stagedCount = snapshot.files.filter(f => f.staged).length;
   const changedCount = snapshot.files.filter(f => f.unstaged || f.untracked && !f.staged).length;
   const totalChanges = changedCount + stagedCount;
@@ -482,6 +483,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
       <RepositoryBar
         workspaces={workspaces}
         selectedPath={snapshot.path}
+        selectedCount={changedFileCount}
         busy={busy}
         organization={organization}
         filter={workspaceFilter}

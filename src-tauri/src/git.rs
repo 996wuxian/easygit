@@ -905,6 +905,21 @@ pub fn open_repository(path: &str) -> Result<RepositorySnapshot, String> {
     with_repository(path, snapshot)
 }
 
+pub fn repository_change_count(path: &str) -> Result<usize, String> {
+    // A removed workspace must not silently inherit the enclosing repository's status.
+    let root = Path::new(path);
+    if !root.is_absolute() || !root.join(".git").exists() {
+        return Err("项目目录已不是 Git 仓库。".to_owned());
+    }
+    with_repository(path, |root| {
+        let paths: HashSet<_> = snapshot_files(root)?
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        Ok(paths.len())
+    })
+}
+
 fn validate_files(files: &[String]) -> Result<(), String> {
     if files.is_empty() {
         return Err("请先选择文件。".to_owned());
@@ -1383,6 +1398,27 @@ mod tests {
                 .unwrap()
                 .current
         );
+    }
+
+    #[test]
+    fn repository_change_count_tracks_distinct_paths_in_both_areas() {
+        let directory = repo();
+        let root = directory.path();
+        let path = root.to_str().unwrap();
+        assert_eq!(repository_change_count(path).unwrap(), 0);
+        fs::write(root.join("both.txt"), "first\n").unwrap();
+        fs::write(root.join("staged.txt"), "staged\n").unwrap();
+        run(root, &["add", "both.txt", "staged.txt"]).unwrap();
+        fs::write(root.join("both.txt"), "edited again\n").unwrap();
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        assert_eq!(repository_change_count(path).unwrap(), 3);
+        run(root, &["commit", "-m", "initial"]).unwrap();
+        assert_eq!(repository_change_count(path).unwrap(), 2);
+        run(root, &["rm", "--cached", "staged.txt"]).unwrap();
+        assert_eq!(repository_change_count(path).unwrap(), 3);
+        let child = root.join("child");
+        fs::create_dir(&child).unwrap();
+        assert!(repository_change_count(child.to_str().unwrap()).is_err());
     }
 
     #[test]
