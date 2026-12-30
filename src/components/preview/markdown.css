@@ -663,6 +663,7 @@
 .md-diff-pair > .md-diff-block,
 .md-diff-pair > .md-frontmatter {
   margin: 0;
+  border-left: 0;
 }
 
 .md-diff-pair > .md-diff-pair-part:first-child {

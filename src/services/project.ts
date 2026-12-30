@@ -39,5 +39,6 @@ export const project = {
   deleteEntry: (path: string, file: string, directory: boolean) => invokeCommand<DeletedProjectEntry>('delete_project_entry', { path, file, directory }),
   saveFile: (path: string, file: string, revision: string, content: string) => invokeCommand<SavedProjectText>('save_project_file', { path, file, revision, content }),
   scripts: (path: string) => invokeCommand<ProjectScriptsInfo>('read_project_scripts', { path }),
+  openTerminal: (path: string) => invokeCommand<void>('open_project_terminal', { path }),
   runScript: (path: string, script: ProjectScript, manager: ProjectScriptsInfo['manager']) => invokeCommand<void>('run_project_script', { path, name: script.name, expectedCommand: script.command, expectedManager: manager }),
 };

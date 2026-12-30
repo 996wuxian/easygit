@@ -111,6 +111,11 @@ async fn open_repository_directory(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn open_project_terminal(path: String) -> Result<(), String> {
+    blocking(move || project::open_terminal(&path)).await
+}
+
+#[tauri::command]
 async fn read_project_scripts(path: String) -> Result<project::ProjectScripts, String> {
     blocking(move || project::read_scripts(&path)).await
 }
@@ -711,6 +716,7 @@ pub fn run() {
             configure_remote,
             pick_repository_directory,
             open_repository_directory,
+            open_project_terminal,
             read_project_scripts,
             list_project_files,
             search_project_files,

@@ -175,6 +175,26 @@ describe('项目脚本面板', () => {
     expect(project.runScript).not.toHaveBeenCalled();
   });
 
+  it('Windows 下没有脚本时也能从最大化按钮左侧打开项目 CMD，失败时显示错误', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    localStorage.setItem('esaygit.recent.v1', JSON.stringify([{ name: alpha.name, path: alpha.path }]));
+    vi.spyOn(git, 'open').mockResolvedValue(alpha);
+    vi.mocked(project.scripts).mockResolvedValue({ ...info, packageFound: false, scripts: [] });
+    const open = vi.spyOn(project, 'openTerminal').mockResolvedValue();
+    await act(async () => root.render(<App onReady={ready} />));
+    await click('打开仓库 Alpha');
+    const panel = host.querySelector('[data-eg-panel="scripts"]')!;
+    expect(button('打开 CMD 终端', panel).nextElementSibling).toBe(button('最大化项目脚本面板', panel));
+    await click('打开 CMD 终端', panel);
+    expect(open).toHaveBeenCalledExactlyOnceWith(alpha.path);
+    expect(project.runScript).not.toHaveBeenCalled();
+    await click('最大化项目脚本面板', panel);
+    expect(button('打开 CMD 终端', panel).nextElementSibling).toBe(button('还原项目脚本面板', panel));
+    open.mockRejectedValueOnce('找不到系统的 cmd.exe。');
+    await click('打开 CMD 终端', panel);
+    expect(document.querySelector('.toast[role="alert"]')?.textContent).toContain('找不到系统的 cmd.exe。');
+  });
+
   it('首页以独立面板展示，支持键盘移动和布局中的显示隐藏', async () => {
     localStorage.setItem('esaygit.recent.v1', JSON.stringify([{ name: alpha.name, path: alpha.path }]));
     vi.spyOn(git, 'open').mockResolvedValue(alpha);
