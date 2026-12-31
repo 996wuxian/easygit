@@ -453,6 +453,13 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    // Allow both Windows test processes to start under parallel CI load.
+    // A surviving leaf must write its marker after the timeout, not before it.
+    #[cfg(windows)]
+    const TREE_TIMEOUT: Duration = Duration::from_secs(3);
+    #[cfg(windows)]
+    const LEAF_DELAY: Duration = Duration::from_secs(TREE_TIMEOUT.as_secs() + 1);
+
     #[test]
     fn fixture() {
         match std::env::var("ESAYGIT_PROCESS_TEST").as_deref() {
@@ -493,7 +500,7 @@ mod tests {
             Ok("leaf") => {
                 let marker = std::env::var("ESAYGIT_PROCESS_MARKER").unwrap();
                 std::fs::write(format!("{marker}.started"), "started").unwrap();
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(LEAF_DELAY);
                 std::fs::write(marker, "still running").unwrap();
                 thread::sleep(Duration::from_secs(20));
             }
@@ -588,10 +595,10 @@ mod tests {
         let marker = directory.path().join("leaf-was-not-stopped");
         let mut command = fixture_command("tree");
         command.env("ESAYGIT_PROCESS_MARKER", &marker);
-        let error = output_with_timeout(&mut command, Duration::from_millis(500)).unwrap_err();
+        let error = output_with_timeout(&mut command, TREE_TIMEOUT).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(std::path::Path::new(&format!("{}.started", marker.display())).exists());
-        thread::sleep(Duration::from_millis(1200));
+        thread::sleep(LEAF_DELAY + Duration::from_millis(200));
         assert!(
             !marker.exists(),
             "the descendant must not survive the timeout"

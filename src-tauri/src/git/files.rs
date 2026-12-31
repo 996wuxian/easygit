@@ -454,14 +454,24 @@ pub fn save_project_file(
             .as_file()
             .set_permissions(permissions)
             .map_err(|error| error.to_string())?;
-        // Recheck after preparing the replacement. Our repository lock serializes
-        // app operations; external editors are detected optimistically by content.
-        if read_at(root, file)?.revision != revision {
-            return Err("文件已被外部操作修改，保存已取消，草稿仍然保留。".into());
+        // Windows may briefly deny an atomic replacement while another reader
+        // holds the file. Recheck external edits before every attempt.
+        let mut delays = [40, 80, 160, 320, 640].into_iter();
+        loop {
+            if read_at(root, file)?.revision != revision {
+                return Err("文件已被外部操作修改，保存已取消，草稿仍然保留。".into());
+            }
+            let Err(error) = temporary.persist(&target) else {
+                break;
+            };
+            let Some(delay) = delays.next().filter(|_| {
+                cfg!(windows) && matches!(error.error.raw_os_error(), Some(5 | 32 | 33))
+            }) else {
+                return Err(format!("无法保存文件：{}", error.error));
+            };
+            temporary = error.file;
+            std::thread::sleep(Duration::from_millis(delay));
         }
-        temporary
-            .persist(&target)
-            .map_err(|error| format!("无法保存文件：{}", error.error))?;
         // A successful disk write must be reported even if refreshing Git fails.
         let saved = ProjectText {
             content: Some(content.into()),

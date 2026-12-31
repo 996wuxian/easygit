@@ -1058,18 +1058,30 @@ pub fn read_staged_diff(path: &str) -> Result<String, String> {
     })
 }
 
+fn run_with_paths(
+    root: &Path,
+    subcommand: &str,
+    args: &[&str],
+    files: &[String],
+) -> Result<(), String> {
+    // Keep large selections off the Windows command line.
+    let input = paths_stdin(files.iter().map(String::as_str))
+        .map_err(|error| format!("无法准备暂存文件列表：{error}"))?;
+    let mut git = command(Some(root));
+    git.args([subcommand, "--pathspec-from-file=-", "--pathspec-file-nul"])
+        .args(args)
+        .stdin(input);
+    let result = command_output(&mut git, OutputMode::Default)?;
+    if !result.status.success() {
+        return Err(error_text(&result));
+    }
+    Ok(())
+}
+
 pub fn stage_files(path: &str, files: &[String]) -> Result<RepositorySnapshot, String> {
     validate_files(files)?;
     with_repository(path, |root| {
-        let input = paths_stdin(files.iter().map(String::as_str))
-            .map_err(|error| format!("无法准备暂存文件列表：{error}"))?;
-        let mut git = command(Some(root));
-        git.args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
-            .stdin(input);
-        let result = command_output(&mut git, OutputMode::Default)?;
-        if !result.status.success() {
-            return Err(error_text(&result));
-        }
+        run_with_paths(root, "add", &[], files)?;
         snapshot(root)
     })
 }
@@ -1089,13 +1101,11 @@ pub fn unstage_files(path: &str, files: &[String]) -> Result<RepositorySnapshot,
             }
         }
         let has_head = optional_text(root, &["rev-parse", "--verify", "HEAD"])?.is_some();
-        let mut args = if has_head {
-            vec!["reset", "--quiet", "HEAD", "--"]
+        if has_head {
+            run_with_paths(root, "reset", &["--quiet", "HEAD", "--"], &paths)?;
         } else {
-            vec!["rm", "--cached", "--quiet", "--force", "--"]
-        };
-        args.extend(paths.iter().map(String::as_str));
-        run(root, &args)?;
+            run_with_paths(root, "rm", &["--cached", "--quiet", "--force"], &paths)?;
+        }
         snapshot(root)
     })
 }
@@ -1488,9 +1498,10 @@ mod tests {
     }
 
     #[test]
-    fn stage_batch_exceeding_windows_command_line_limit() {
+    fn stage_and_unstage_batch_exceeding_windows_command_line_limit() {
         let directory = repo();
         let root = directory.path();
+        let path = root.to_str().unwrap();
         let suffix = "a".repeat(90);
         let files: Vec<String> = (0..360)
             .map(|index| format!("file-{index:03}-{suffix}.txt"))
@@ -1500,13 +1511,38 @@ mod tests {
             fs::write(root.join(filename), "contents\n").unwrap();
         }
 
-        let staged = stage_files(root.to_str().unwrap(), &files).unwrap();
+        let staged = stage_files(path, &files).unwrap();
         assert_eq!(staged.files.len(), files.len());
         assert!(staged.files.iter().all(|file| file.staged));
         let index = run(root, &["ls-files", "-z"]).unwrap();
         assert_eq!(
             index.strip_suffix(&[0]).unwrap(),
             files.join("\0").as_bytes()
+        );
+
+        let unborn = unstage_files(path, &files).unwrap();
+        assert_eq!(unborn.files.len(), files.len());
+        assert!(unborn.files.iter().all(|file| file.untracked));
+
+        fs::write(root.join("keep.txt"), "initial\n").unwrap();
+        run(root, &["add", "keep.txt"]).unwrap();
+        run(root, &["commit", "-m", "initial"]).unwrap();
+        fs::write(root.join("keep.txt"), "staged\n").unwrap();
+        run(root, &["add", "--all"]).unwrap();
+        fs::write(root.join(&files[0]), "edited after staging\n").unwrap();
+
+        let after = unstage_files(path, &files).unwrap();
+        assert_eq!(
+            after.files.iter().filter(|f| f.untracked).count(),
+            files.len()
+        );
+        assert_eq!(
+            run_text(root, &["diff", "--cached", "--name-only"]).unwrap(),
+            "keep.txt"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(&files[0])).unwrap(),
+            "edited after staging\n"
         );
     }
 
