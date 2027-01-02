@@ -26,6 +26,7 @@ pub struct ProjectScript {
 enum FlutterScriptKind {
     Run { release: bool },
     Attach,
+    Devices,
     WifiConnect,
     WifiPair,
     Command(&'static [&'static str]),
@@ -73,7 +74,7 @@ const FLUTTER_SCRIPTS: &[FlutterScriptDef] = &[
         name: "devices",
         command: "flutter devices",
         android_only: false,
-        kind: FlutterScriptKind::Command(&["devices"]),
+        kind: FlutterScriptKind::Devices,
     },
     FlutterScriptDef {
         name: "build:apk",
@@ -354,6 +355,7 @@ enum LaunchKind {
     Flutter {
         args: Vec<String>,
         auto_connect_wifi: bool,
+        show_adb_devices: bool,
         debug_attach_loop: bool,
         android_package: Option<String>,
     },
@@ -386,6 +388,7 @@ fn resolve_launch_spec(
                     vec!["run".into()]
                 },
                 auto_connect_wifi: has_android,
+                show_adb_devices: false,
                 debug_attach_loop: !release,
                 android_package: if !release && has_android {
                     read_android_application_id(root)
@@ -396,6 +399,7 @@ fn resolve_launch_spec(
             FlutterScriptKind::Attach => LaunchKind::Flutter {
                 args: vec!["attach".into()],
                 auto_connect_wifi: has_android,
+                show_adb_devices: false,
                 debug_attach_loop: true,
                 android_package: if has_android {
                     read_android_application_id(root)
@@ -403,11 +407,19 @@ fn resolve_launch_spec(
                     None
                 },
             },
+            FlutterScriptKind::Devices => LaunchKind::Flutter {
+                args: vec!["devices".into()],
+                auto_connect_wifi: has_android,
+                show_adb_devices: has_android,
+                debug_attach_loop: false,
+                android_package: None,
+            },
             FlutterScriptKind::WifiConnect => LaunchKind::AndroidWifiConnect,
             FlutterScriptKind::WifiPair => LaunchKind::AndroidWifiPair,
             FlutterScriptKind::Command(args) => LaunchKind::Flutter {
                 args: args.iter().map(|arg| (*arg).to_owned()).collect(),
                 auto_connect_wifi: false,
+                show_adb_devices: false,
                 debug_attach_loop: false,
                 android_package: None,
             },
@@ -475,7 +487,7 @@ fn powershell_executable() -> String {
 }
 
 #[cfg(windows)]
-const PS_ADB_HELPERS: &str = "function _F{$c=Get-Command 'adb' -EA 0|Select -First 1;if($c){return $c.Source};foreach($d in @($env:ANDROID_HOME,$env:ANDROID_SDK_ROOT,$(if($env:LOCALAPPDATA){Join-Path $env:LOCALAPPDATA 'Android\\Sdk'}))){if($d){$p=Join-Path $d 'platform-tools\\adb.exe';if(Test-Path -LiteralPath $p){return $p}}}};function _M($a,$pat,$n){$r=@();for($i=0;$i -lt $n;$i++){foreach($l in (& $a 'mdns' 'services' 2>$null)){if($l -match ($pat+'\\.?\\s+(\\S+:\\d+)')){$r+=$Matches[1]}};$r=@($r|Select -Unique);if($r.Count -gt 0){return $r};if($i+1 -lt $n){Start-Sleep -Milliseconds 900}};return @()}";
+const PS_ADB_HELPERS: &str = r#"$_R='^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$';$_OK='connected to|already connected';function _F{$c=Get-Command 'adb' -EA 0|Select -First 1;if($c){return $c.Source};foreach($d in @($env:ANDROID_HOME,$env:ANDROID_SDK_ROOT,$(if($env:LOCALAPPDATA){"$env:LOCALAPPDATA\Android\Sdk"}))){if($d){$p="$d\platform-tools\adb.exe";if([IO.File]::Exists($p)){return $p}}}};function _CP{if($env:EASYGIT_ADB_WIFI_CACHE){return $env:EASYGIT_ADB_WIFI_CACHE};if($env:LOCALAPPDATA){return "$env:LOCALAPPDATA\easygit\adb-wifi-cache.txt"};if($env:USERPROFILE){return "$env:USERPROFILE\.easygit-adb-wifi.txt"}};function _SV($t){if($t -notmatch $_R){return};$ip=$Matches[1];$p=_CP;if(!$p){return};try{$d=Split-Path $p;if($d){[IO.Directory]::CreateDirectory($d)|Out-Null};$ls=@($t);if([IO.File]::Exists($p)){foreach($x in [IO.File]::ReadAllLines($p)){$x=$x.Trim();if($x -match $_R -and $Matches[1] -ne $ip -and $ls -notcontains $x){$ls+=$x}}};[IO.File]::WriteAllLines($p,[string[]]($ls|Select -First 16))}catch{}};function _ON($a){@(& $a 'devices' 2>$null|%{if($_ -match '^([^\t]+)\tdevice(\s|$)'){$Matches[1]}})};function _CL($a){foreach($l in (& $a 'devices' 2>$null)){if($l -match '^(\d{1,3}(?:\.\d{1,3}){3}:\d{1,5})\t(offline|device)(\s|$)'){if($Matches[2] -eq 'offline'){& $a 'disconnect' $Matches[1] 2>$null|Out-Null}else{_SV $Matches[1]}}}};function _M($a,$pat,$n){for($i=0;$i -lt $n;$i++){$v4=@();$ot=@();foreach($l in (& $a 'mdns' 'services' 2>$null)){if($l -match ($pat+'\.?\s+(\S+:\d+)')){$h=$Matches[1];if($h -match $_R){$v4+=$h}else{$ot+=$h}}};$v4=@($v4|Select -Unique);if($v4.Count){return $v4};$ot=@($ot|Select -Unique);if($ot.Count){return $ot};if($i+1 -lt $n){Start-Sleep -Milliseconds 800}};@()};function _CN($a,$t){if($t -notmatch '^[0-9A-Za-z.\[\]:-]+:\d{1,5}$'){return ''};if($a -match '\.(cmd|bat)$'){return ((& $a 'connect' $t 2>&1|Out-String).Trim())};$p=[Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo $a,"connect $t" -Prop @{UseShellExecute=$false;RedirectStandardOutput=$true;RedirectStandardError=$true;CreateNoWindow=$true}));$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync();if(!$p.WaitForExit(3500)){try{$p.Kill()}catch{};return 'timeout'};($o.Result+"`n"+$e.Result).Trim()};function _SN{$p=_CP;if(!$p -or ![IO.File]::Exists($p)){return @()};$ns=@();if($env:EASYGIT_ADB_TEST_NETS){foreach($e in ($env:EASYGIT_ADB_TEST_NETS -split ',')){$q=$e.Split('/');if($q.Count -eq 2){$ns+=@{A=([ipaddress]$q[0]).Address;M=([ipaddress]$q[1]).Address}}}}else{foreach($u in ([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|?{$_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -notmatch 'Loopback|Tunnel'}|%{$_.GetIPProperties().UnicastAddresses}|?{$_.Address.AddressFamily -eq 'InterNetwork' -and $_.IPv4Mask -and $_.Address -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)'})){$ns+=@{A=$u.Address.Address;M=$u.IPv4Mask.Address}}};if(!$ns.Count){return @()};$r=@();foreach($x in [IO.File]::ReadAllLines($p)){$x=$x.Trim();if($x -notmatch $_R){continue};$ip=$Matches[1];$pt=$Matches[2];try{$ca=([ipaddress]$ip).Address}catch{continue};if($ns|?{($ca -band $_.M) -eq ($_.A -band $_.M)}){if($r -notcontains $x){$r+=$x};$f="$ip`:5555";if($pt -ne '5555' -and $r -notcontains $f){$r+=$f}}};$r};function _AC($a){_CL $a;if((_ON $a).Count){return $true};$hit=$false;foreach($t in @(_M $a '_adb-tls-connect\._tcp' 3)){Write-Host "自动连接无线手机: $t" -ForegroundColor Cyan;$o=_CN $a $t;if($o){Write-Host $o};if($o -match $_OK){_SV $t;$hit=$true};if($o -match 'failed|refused|cannot'){Write-Host '提示：若未配对过此手机，请先点项目脚本 wifi:pair' -ForegroundColor Yellow}};if($hit -or (_ON $a).Count){return $true};foreach($t in @(_SN)){Write-Host "尝试重连同网段缓存设备: $t" -ForegroundColor Cyan;$o=_CN $a $t;if($o -match $_OK){Write-Host $o;_SV $t;return $true}};(_ON $a).Count -gt 0}"#;
 
 #[cfg(windows)]
 fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
@@ -499,6 +511,7 @@ fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
         LaunchKind::Flutter {
             args,
             auto_connect_wifi,
+            show_adb_devices,
             debug_attach_loop,
             android_package,
         } => {
@@ -507,27 +520,32 @@ fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
                 .map(|arg| quote(arg))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let need_adb = *auto_connect_wifi || android_package.is_some();
+            let need_adb = *auto_connect_wifi || *show_adb_devices || android_package.is_some();
             let helpers = if need_adb {
                 format!("{PS_ADB_HELPERS};")
             } else {
                 String::new()
             };
             let wifi_step = if *auto_connect_wifi {
-                "if(-not((& $a 'devices' 2>$null) -match '^[^\\t]+\\tdevice(\\s|$)')){foreach($t in @(_M $a '_adb-tls-connect\\._tcp' 2)){Write-Host ('自动连接无线手机: '+$t) -ForegroundColor Cyan;$o=(& $a 'connect' $t 2>&1|Out-String).Trim();if($o){Write-Host $o};if($o -match 'failed|refused|cannot'){Write-Host '提示：若未配对过此手机，请先点项目脚本 wifi:pair' -ForegroundColor Yellow}}};"
+                "[void](_AC $a);"
+            } else {
+                ""
+            };
+            let adb_list_step = if *show_adb_devices {
+                "Write-Host 'adb devices -l' -ForegroundColor Cyan;& $a 'devices' '-l';if((@(_ON $a)).Count -eq 0){Write-Host '提示：未发现已连接的 Android 设备；若手机已开无线调试，可点项目脚本 wifi:connect 手动输入 IP:端口' -ForegroundColor Yellow};"
             } else {
                 ""
             };
             let keepalive_step = match android_package.as_deref() {
                 Some(package) => format!(
-                    "$pkg={};foreach($l in (& $a 'devices' 2>$null)){{if($l -match '^([^\\t]+)\\tdevice(\\s|$)'){{$s=$Matches[1];& $a '-s' $s 'shell' 'dumpsys' 'deviceidle' 'whitelist' (\"+$pkg\") 2>$null|Out-Null;& $a '-s' $s 'shell' 'appops' 'set' $pkg 'RUN_IN_BACKGROUND' 'allow' 2>$null|Out-Null;& $a '-s' $s 'shell' 'appops' 'set' $pkg 'RUN_ANY_IN_BACKGROUND' 'allow' 2>$null|Out-Null}}}};",
+                    "$pkg={};foreach($s in @(_ON $a)){{& $a '-s' $s 'shell' 'dumpsys' 'deviceidle' 'whitelist' (\"+$pkg\") 2>$null|Out-Null;& $a '-s' $s 'shell' 'appops' 'set' $pkg 'RUN_IN_BACKGROUND' 'allow' 2>$null|Out-Null;& $a '-s' $s 'shell' 'appops' 'set' $pkg 'RUN_ANY_IN_BACKGROUND' 'allow' 2>$null|Out-Null}};",
                     quote(package)
                 ),
                 None => String::new(),
             };
             let prep_def = if need_adb {
                 format!(
-                    "$prep={{$ErrorActionPreference='Continue';try{{$a=_F;if($a){{& $a 'start-server' 2>$null|Out-Null;{wifi_step}{keepalive_step}}}}}catch{{}};$global:LASTEXITCODE=0}};"
+                    "$prep={{$ErrorActionPreference='Continue';try{{$a=_F;if($a){{& $a 'start-server' 2>$null|Out-Null;{wifi_step}{adb_list_step}{keepalive_step}}}}}catch{{}};$global:LASTEXITCODE=0}};"
                 )
             } else {
                 "$prep={};".to_owned()
@@ -546,14 +564,14 @@ fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
         }
         LaunchKind::AndroidWifiConnect => {
             format!(
-                "$ErrorActionPreference='Continue';try{{Set-Location -LiteralPath {};Write-Host {};{PS_ADB_HELPERS};$a=_F;if(-not $a){{Write-Host '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME 或将 platform-tools 加入 PATH' -ForegroundColor Red;return}};& $a 'start-server' 2>$null|Out-Null;$ts=@(_M $a '_adb-tls-connect\\._tcp' 3);if($ts.Count -gt 0){{foreach($t in $ts){{Write-Host ('连接无线设备: '+$t) -ForegroundColor Cyan;& $a 'connect' $t}}}}else{{Write-Host '未自动发现同 Wi-Fi 无线调试设备（首次使用请先点 wifi:pair 配对）' -ForegroundColor Yellow;$m=(Read-Host '也可手动输入手机无线调试 IP:端口（回车跳过）').Trim();if($m){{& $a 'connect' $m}}}};& $a 'devices' '-l'}}catch{{Write-Host $_.Exception.Message -ForegroundColor Red}}",
+                "$ErrorActionPreference='Continue';try{{Set-Location -LiteralPath {};Write-Host {};{PS_ADB_HELPERS};$a=_F;if(!$a){{Write-Host '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME 或将 platform-tools 加入 PATH' -ForegroundColor Red;return}};& $a 'start-server' 2>$null|Out-Null;$ok=_AC $a;if(!$ok){{Write-Host '未自动发现或重连同 Wi-Fi 无线调试设备（首次使用请先点 wifi:pair 配对）' -ForegroundColor Yellow;$m=(Read-Host '请手动输入手机无线调试 IP:端口（回车跳过）').Trim();if($m){{$o=(& $a 'connect' $m 2>&1|Out-String).Trim();if($o){{Write-Host $o}};if($o -match $_OK){{_SV $m}}}}}};$w=@(_ON $a|?{{$_ -match $_R -and $Matches[2] -ne '5555'}})[0];if(-not [Console]::IsInputRedirected -and $w -and $w -match $_R){{$ip=$Matches[1];$fix=(Read-Host ('已连接 '+$w+'。是否切换为固定 '+$ip+':5555（仅建议家庭 Wi-Fi，手机重启后恢复；输入 y 切换，直接回车跳过）')).Trim();if($fix -match '^[yY]$'){{& $a '-s' $w 'tcpip' '5555';sleep -m 1500;$t5=$ip+':5555';$o=_CN $a $t5;if($o){{Write-Host $o}};if($o -match $_OK){{_SV $t5}}}}}};& $a 'devices' '-l'}}catch{{Write-Host $_.Exception.Message -ForegroundColor Red}}",
                 quote(&directory),
                 quote(&spec.display)
             )
         }
         LaunchKind::AndroidWifiPair => {
             format!(
-                "$ErrorActionPreference='Continue';try{{Set-Location -LiteralPath {};Write-Host {};{PS_ADB_HELPERS};$a=_F;if(-not $a){{Write-Host '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME 或将 platform-tools 加入 PATH' -ForegroundColor Red;return}};Write-Host '请在手机打开：开发者选项 -> 无线调试 -> 使用配对码配对设备' -ForegroundColor Cyan;& $a 'start-server' 2>$null|Out-Null;$ps=@(_M $a '_adb-tls-pairing\\._tcp' 3);if($ps.Count -gt 0){{Write-Host ('已发现配对地址: '+$ps[0]) -ForegroundColor Cyan;$addr=(Read-Host '直接回车使用该地址，或手动输入 IP:端口').Trim();if(-not $addr){{$addr=$ps[0]}}}}else{{$addr=(Read-Host '请输入手机显示的配对 IP:端口').Trim()}};$code=(Read-Host '请输入 6 位配对码').Trim();if($addr -and $code){{& $a 'pair' $addr $code;if($LASTEXITCODE -eq 0){{$ts=@(_M $a '_adb-tls-connect\\._tcp' 3);if($ts.Count -gt 0){{foreach($t in $ts){{& $a 'connect' $t}}}}else{{$m=(Read-Host '配对成功，请输入无线调试主页的 IP:端口以立即连接（回车跳过）').Trim();if($m){{& $a 'connect' $m}}}}}}}};& $a 'devices' '-l'}}catch{{Write-Host $_.Exception.Message -ForegroundColor Red}}",
+                "$ErrorActionPreference='Continue';try{{Set-Location -LiteralPath {};Write-Host {};{PS_ADB_HELPERS};$a=_F;if(!$a){{Write-Host '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME 或将 platform-tools 加入 PATH' -ForegroundColor Red;return}};Write-Host '请在手机打开：开发者选项 -> 无线调试 -> 使用配对码配对设备' -ForegroundColor Cyan;& $a 'start-server' 2>$null|Out-Null;$ps=@(_M $a '_adb-tls-pairing\\._tcp' 3);if($ps.Count){{Write-Host ('已发现配对地址: '+$ps[0]) -ForegroundColor Cyan;$addr=(Read-Host '直接回车使用该地址，或手动输入 IP:端口').Trim();if(!$addr){{$addr=$ps[0]}}}}else{{$addr=(Read-Host '请输入手机显示的配对 IP:端口').Trim()}};$code=(Read-Host '请输入 6 位配对码').Trim();if($addr -and $code){{& $a 'pair' $addr $code;if($LASTEXITCODE -eq 0){{$ts=@(_M $a '_adb-tls-connect\\._tcp' 3);if($ts.Count){{foreach($t in $ts){{$o=_CN $a $t;if($o){{Write-Host $o}};if($o -match $_OK){{_SV $t}}}}}}else{{$m=(Read-Host '配对成功，请输入无线调试主页的 IP:端口以立即连接（回车跳过）').Trim();if($m){{$o=(& $a 'connect' $m 2>&1|Out-String).Trim();if($o){{Write-Host $o}};if($o -match $_OK){{_SV $m}}}}}}}}}};& $a 'devices' '-l'}}catch{{Write-Host $_.Exception.Message -ForegroundColor Red}}",
                 quote(&directory),
                 quote(&spec.display)
             )
@@ -690,7 +708,7 @@ fn launch_via_desktop_shell(
 }
 
 #[cfg(not(windows))]
-const SH_ADB_HELPERS: &str = "find_adb(){ if command -v adb >/dev/null 2>&1; then command -v adb; return; fi; for d in \"$ANDROID_HOME\" \"$ANDROID_SDK_ROOT\" \"$HOME/Library/Android/sdk\" \"$HOME/Android/Sdk\"; do [ -n \"$d\" ] && [ -x \"$d/platform-tools/adb\" ] && { printf '%s' \"$d/platform-tools/adb\"; return; }; done; }; find_mdns(){ a=\"$1\"; pat=\"$2\"; n=\"$3\"; i=0; while [ \"$i\" -lt \"$n\" ]; do out=$(\"$a\" mdns services 2>/dev/null | awk -v p=\"$pat\" '$2 ~ p {print $3}' | sort -u); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return; fi; i=$((i+1)); [ \"$i\" -lt \"$n\" ] && sleep 1; done; }";
+const SH_ADB_HELPERS: &str = r#"find_adb(){ if command -v adb >/dev/null 2>&1; then command -v adb; return; fi; for d in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do [ -n "$d" ] && [ -x "$d/platform-tools/adb" ] && { printf '%s' "$d/platform-tools/adb"; return; }; done; }; cache_path(){ if [ -n "$EASYGIT_ADB_WIFI_CACHE" ]; then printf '%s' "$EASYGIT_ADB_WIFI_CACHE"; else printf '%s/easygit/adb-wifi-cache.txt' "${XDG_STATE_HOME:-$HOME/.local/state}"; fi; }; save_wifi(){ t="$1"; case "$t" in *.*.*.*:*) ;; *) return ;; esac; ip="${t%:*}"; p=$(cache_path); mkdir -p "$(dirname "$p")" 2>/dev/null || return; { printf '%s\n' "$t"; [ -f "$p" ] && grep -Ev "^${ip}:" "$p" 2>/dev/null; } | head -n 16 >"$p.tmp" 2>/dev/null && mv "$p.tmp" "$p" 2>/dev/null || true; }; clean_wifi(){ a="$1"; "$a" devices 2>/dev/null | awk 'NR>1 && $2=="offline" && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$/ {print $1}' | while IFS= read -r d; do "$a" disconnect "$d" >/dev/null 2>&1 || true; done; "$a" devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$/ {print $1}' | while IFS= read -r d; do save_wifi "$d"; done; }; find_mdns(){ a="$1"; pat="$2"; n="$3"; i=0; while [ "$i" -lt "$n" ]; do out=$("$a" mdns services 2>/dev/null | awk -v p="$pat" '$2 ~ p {print $3}' | sort -u); if [ -n "$out" ]; then v4=$(printf '%s\n' "$out" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$' || true); if [ -n "$v4" ]; then printf '%s\n' "$v4"; else printf '%s\n' "$out"; fi; return; fi; i=$((i+1)); [ "$i" -lt "$n" ] && sleep 1; done; }; local_prefixes(){ (ifconfig 2>/dev/null || ip -4 addr 2>/dev/null) | awk '{for(i=1;i<=NF;i++) if($i ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/){sub(/\/.*/,"",$i); split($i,a,"."); if(length(a)==4) print a[1]"."a[2]"."a[3]"."}}' | sort -u; }; same_net_cached(){ p=$(cache_path); [ -f "$p" ] || return; pfxs=$(local_prefixes); [ -n "$pfxs" ] || return; while IFS= read -r x; do case "$x" in *.*.*.*:*) ip="${x%:*}"; pt="${x#*:}"; for pf in $pfxs; do case "$ip" in "$pf"*) printf '%s\n' "$x"; [ "$pt" != "5555" ] && printf '%s:5555\n' "$ip"; break ;; esac; done ;; esac; done <"$p" | awk '!seen[$0]++'; }; auto_connect(){ a="$1"; clean_wifi "$a"; if "$a" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; then return 0; fi; hit=0; for t in $(find_mdns "$a" '_adb-tls-connect\._tcp' 3); do printf '自动连接无线手机: %s\n' "$t"; o=$("$a" connect "$t" 2>&1 || true); [ -n "$o" ] && printf '%s\n' "$o"; case "$o" in *"connected to"*|*"already connected"*) save_wifi "$t"; hit=1 ;; esac; done; if [ "$hit" -eq 1 ] || "$a" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; then return 0; fi; for t in $(same_net_cached); do printf '尝试重连同网段缓存设备: %s\n' "$t"; o=$("$a" connect "$t" 2>&1 || true); case "$o" in *"connected to"*|*"already connected"*) printf '%s\n' "$o"; save_wifi "$t"; return 0 ;; esac; done; "$a" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; }"#;
 
 #[cfg(not(windows))]
 fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
@@ -703,6 +721,7 @@ fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
         LaunchKind::Flutter {
             args,
             auto_connect_wifi,
+            show_adb_devices,
             debug_attach_loop,
             android_package,
         } => {
@@ -711,9 +730,14 @@ fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
                 .map(|arg| quote(arg))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let need_adb = *auto_connect_wifi || android_package.is_some();
+            let need_adb = *auto_connect_wifi || *show_adb_devices || android_package.is_some();
             let wifi_step = if *auto_connect_wifi {
-                "if ! \"$ADB\" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; then for t in $(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 2); do printf '自动连接无线手机: %s\\n' \"$t\"; \"$ADB\" connect \"$t\"; done; fi; "
+                "auto_connect \"$ADB\" || true; "
+            } else {
+                ""
+            };
+            let adb_list_step = if *show_adb_devices {
+                "echo 'adb devices -l'; \"$ADB\" devices -l; if ! \"$ADB\" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; then echo '提示：未发现已连接的 Android 设备；若手机已开无线调试，可点项目脚本 wifi:connect 手动输入 IP:端口'; fi; "
             } else {
                 ""
             };
@@ -728,7 +752,7 @@ fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
             };
             let prep = if need_adb {
                 format!(
-                    "{SH_ADB_HELPERS}; prep_adb(){{ ADB=$(find_adb); if [ -n \"$ADB\" ]; then \"$ADB\" start-server >/dev/null 2>&1; {wifi_step}{keepalive_step}fi; }}; "
+                    "{SH_ADB_HELPERS}; prep_adb(){{ ADB=$(find_adb); if [ -n \"$ADB\" ]; then \"$ADB\" start-server >/dev/null 2>&1; {wifi_step}{adb_list_step}{keepalive_step}fi; }}; "
                 )
             } else {
                 "prep_adb(){ :; }; ".to_owned()
@@ -741,10 +765,10 @@ fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
             format!("{prep}prep_adb; 'flutter' {quoted_args}{attach_loop}")
         }
         LaunchKind::AndroidWifiConnect => format!(
-            "{SH_ADB_HELPERS}; ADB=$(find_adb); if [ -z \"$ADB\" ]; then echo '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME'; else \"$ADB\" start-server >/dev/null 2>&1; ts=$(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 3); if [ -n \"$ts\" ]; then for t in $ts; do \"$ADB\" connect \"$t\"; done; else printf '未自动发现无线调试设备，请输入 IP:端口（回车跳过）: '; IFS= read -r m; [ -n \"$m\" ] && \"$ADB\" connect \"$m\"; fi; \"$ADB\" devices -l; fi"
+            "{SH_ADB_HELPERS}; ADB=$(find_adb); if [ -z \"$ADB\" ]; then echo '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME'; else \"$ADB\" start-server >/dev/null 2>&1; if ! auto_connect \"$ADB\"; then printf '未自动发现或重连无线调试设备，请输入 IP:端口（回车跳过）: '; IFS= read -r m; if [ -n \"$m\" ]; then o=$(\"$ADB\" connect \"$m\" 2>&1 || true); [ -n \"$o\" ] && printf '%s\\n' \"$o\"; case \"$o\" in *\"connected to\"*|*\"already connected\"*) save_wifi \"$m\" ;; esac; fi; fi; \"$ADB\" devices -l; fi"
         ),
         LaunchKind::AndroidWifiPair => format!(
-            "{SH_ADB_HELPERS}; ADB=$(find_adb); if [ -z \"$ADB\" ]; then echo '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME'; else echo '请在手机打开：开发者选项 -> 无线调试 -> 使用配对码配对设备'; \"$ADB\" start-server >/dev/null 2>&1; p0=$(find_mdns \"$ADB\" '_adb-tls-pairing\\._tcp' 3 | head -n 1); if [ -n \"$p0\" ]; then printf '已发现配对地址: %s\\n直接回车使用该地址，或手动输入 IP:端口: ' \"$p0\"; IFS= read -r addr; [ -z \"$addr\" ] && addr=\"$p0\"; else printf '请输入配对 IP:端口: '; IFS= read -r addr; fi; printf '请输入 6 位配对码: '; IFS= read -r code; if [ -n \"$addr\" ] && [ -n \"$code\" ] && \"$ADB\" pair \"$addr\" \"$code\"; then ts=$(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 3); for t in $ts; do \"$ADB\" connect \"$t\"; done; fi; \"$ADB\" devices -l; fi"
+            "{SH_ADB_HELPERS}; ADB=$(find_adb); if [ -z \"$ADB\" ]; then echo '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME'; else echo '请在手机打开：开发者选项 -> 无线调试 -> 使用配对码配对设备'; \"$ADB\" start-server >/dev/null 2>&1; p0=$(find_mdns \"$ADB\" '_adb-tls-pairing\\._tcp' 3 | head -n 1); if [ -n \"$p0\" ]; then printf '已发现配对地址: %s\\n直接回车使用该地址，或手动输入 IP:端口: ' \"$p0\"; IFS= read -r addr; [ -z \"$addr\" ] && addr=\"$p0\"; else printf '请输入配对 IP:端口: '; IFS= read -r addr; fi; printf '请输入 6 位配对码: '; IFS= read -r code; if [ -n \"$addr\" ] && [ -n \"$code\" ] && \"$ADB\" pair \"$addr\" \"$code\"; then ts=$(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 3); for t in $ts; do o=$(\"$ADB\" connect \"$t\" 2>&1 || true); [ -n \"$o\" ] && printf '%s\\n' \"$o\"; case \"$o\" in *\"connected to\"*|*\"already connected\"*) save_wifi \"$t\" ;; esac; done; fi; \"$ADB\" devices -l; fi"
         ),
     };
     format!("{cd} && {{ {body}; }}; exec \"${{SHELL:-/bin/sh}}\"")
@@ -1067,6 +1091,7 @@ mod tests {
             LaunchKind::Flutter {
                 args: vec!["run".into(), "--release".into()],
                 auto_connect_wifi: true,
+                show_adb_devices: false,
                 debug_attach_loop: false,
                 android_package: None,
             }
@@ -1079,7 +1104,32 @@ mod tests {
             LaunchKind::Flutter {
                 args: vec!["attach".into()],
                 auto_connect_wifi: true,
+                show_adb_devices: false,
                 debug_attach_loop: true,
+                android_package: None,
+            }
+        );
+        assert_eq!(
+            validate_run(root, "devices", "flutter devices", "flutter")
+                .unwrap()
+                .kind,
+            LaunchKind::Flutter {
+                args: vec!["devices".into()],
+                auto_connect_wifi: true,
+                show_adb_devices: true,
+                debug_attach_loop: false,
+                android_package: None,
+            }
+        );
+        assert_eq!(
+            resolve_launch_spec(root, "flutter", "devices", false)
+                .unwrap()
+                .kind,
+            LaunchKind::Flutter {
+                args: vec!["devices".into()],
+                auto_connect_wifi: false,
+                show_adb_devices: false,
+                debug_attach_loop: false,
                 android_package: None,
             }
         );
@@ -1217,7 +1267,7 @@ mod tests {
             bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        // 1. Validate PowerShell 5.1 syntax of all generated Flutter/Wi-Fi scripts.
+        // 1. Validate PowerShell 5.1 syntax and safe encoded argument length of all Flutter scripts.
         for name in [
             "run",
             "attach",
@@ -1228,6 +1278,12 @@ mod tests {
         ] {
             let spec = resolve_launch_spec(root, "flutter", name, true).unwrap();
             let script = powershell_script(root, &spec);
+            let encoded = encoded_powershell_args(&script, true);
+            assert!(
+                encoded.len() < 16000,
+                "encoded args unexpectedly long for {name}: {}",
+                encoded.len()
+            );
             let check = format!(
                 "$err=$null;[void][System.Management.Automation.Language.Parser]::ParseInput(@'\n{script}\n'@,[ref]$null,[ref]$err);if($err.Count -gt 0){{Write-Error ($err -join ';');exit 1}}"
             );
@@ -1245,6 +1301,7 @@ mod tests {
         }
 
         // 2. Execute `run` script end-to-end and verify auto Wi-Fi connect happens before flutter run.
+        let cache_file = root.join("wifi-cache.txt");
         let run_spec = resolve_launch_spec(root, "flutter", "run", true).unwrap();
         let mut command = Command::new(powershell_executable());
         command
@@ -1255,6 +1312,7 @@ mod tests {
                 &powershell_script(root, &run_spec),
             ])
             .env("PATH", &path_env)
+            .env("EASYGIT_ADB_WIFI_CACHE", &cache_file)
             .env_remove("ANDROID_HOME")
             .env_remove("ANDROID_SDK_ROOT")
             .stdin(Stdio::null())
@@ -1271,6 +1329,91 @@ mod tests {
         let recorded = fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = recorded.lines().map(str::trim).collect();
         assert_eq!(lines, ["adb:connect:192.168.1.88:41234", "flutter:run"]);
+        let saved_cache = fs::read_to_string(&cache_file).unwrap();
+        assert_eq!(saved_cache.trim(), "192.168.1.88:41234");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flutter_devices_cleans_offline_and_falls_back_to_same_subnet_cache() {
+        use std::os::windows::process::CommandExt;
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir_all(root.join("android/app")).unwrap();
+        let bin = root.join("mock-bin");
+        fs::create_dir(&bin).unwrap();
+        let log = root.join("calls.log");
+        let cache_file = root.join("wifi-cache.txt");
+        // Office subnet entry should be skipped when current LAN is 192.168.10.0/24.
+        fs::write(&cache_file, "10.20.30.88:41111\r\n192.168.10.2:40787\r\n").unwrap();
+        // Mock adb.cmd: reports an offline wireless device, empty mDNS, rejects stale port 40787,
+        // accepts fixed port 5555, and logs disconnect/connect/devices -l calls.
+        fs::write(
+            bin.join("adb.cmd"),
+            format!(
+                "@echo off\r\nif \"%1\"==\"start-server\" (exit /b 0)\r\nif \"%1\"==\"devices\" (\r\n  if \"%2\"==\"-l\" (echo adb:devices:-l>>\"{log}\" & echo List of devices attached & echo 192.168.10.2:5555\tdevice model:PKC110 & exit /b 0)\r\n  echo List of devices attached\r\n  echo 192.168.10.2:39000\toffline\r\n  exit /b 0\r\n)\r\nif \"%1\"==\"disconnect\" (echo adb:disconnect:%2>>\"{log}\" & exit /b 0)\r\nif \"%1\"==\"mdns\" (echo List of discovered mdns services & exit /b 0)\r\nif \"%1\"==\"connect\" (\r\n  echo adb:connect:%2>>\"{log}\"\r\n  if \"%2\"==\"192.168.10.2:5555\" (echo connected to %2 & exit /b 0)\r\n  echo cannot connect to %2: Connection refused & exit /b 0\r\n)\r\nexit /b 0\r\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            bin.join("flutter.bat"),
+            format!(
+                "@echo off\r\necho flutter:%*>>\"{}\"\r\nexit /b 0\r\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+
+        let path_env = format!(
+            "{};{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let devices_spec = resolve_launch_spec(root, "flutter", "devices", true).unwrap();
+        let mut command = Command::new(powershell_executable());
+        command
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-Command",
+                &powershell_script(root, &devices_spec),
+            ])
+            .env("PATH", &path_env)
+            .env("EASYGIT_ADB_WIFI_CACHE", &cache_file)
+            .env("EASYGIT_ADB_TEST_NETS", "192.168.10.3/255.255.255.0")
+            .env_remove("ANDROID_HOME")
+            .env_remove("ANDROID_SDK_ROOT")
+            .stdin(Stdio::null())
+            .creation_flags(0x08000000);
+        let result =
+            crate::process::output_with_timeout(&mut command, std::time::Duration::from_secs(30))
+                .unwrap();
+        assert!(
+            result.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let recorded = fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = recorded.lines().map(str::trim).collect();
+        assert_eq!(
+            lines,
+            [
+                "adb:disconnect:192.168.10.2:39000",
+                "adb:connect:192.168.10.2:40787",
+                "adb:connect:192.168.10.2:5555",
+                "adb:devices:-l",
+                "flutter:devices",
+            ]
+        );
+        let cache_lines: Vec<String> = fs::read_to_string(&cache_file)
+            .unwrap()
+            .lines()
+            .map(|line| line.trim().to_owned())
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(cache_lines, ["192.168.10.2:5555", "10.20.30.88:41111"]);
     }
 
     #[cfg(windows)]
