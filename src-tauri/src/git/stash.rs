@@ -1,4 +1,4 @@
-use super::{operations, output, run, snapshot, with_repository, PullResult};
+use super::{operations, output, run, snapshot, with_repository, with_repository_read, PullResult};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -54,11 +54,11 @@ fn verify(root: &Path, selector: &str, hash: &str) -> Result<(), String> {
 }
 
 pub fn list_stashes(path: &str) -> Result<Vec<StashEntry>, String> {
-    with_repository(path, entries)
+    with_repository_read(path, entries)
 }
 
 pub fn stash_diff(path: &str, selector: &str, hash: &str) -> Result<String, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         verify(root, selector, hash)?;
         super::inspect::patch(
             root,

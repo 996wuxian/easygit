@@ -16,6 +16,7 @@ pub struct ProjectScripts {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectScript {
     pub name: String,
     pub command: String,
@@ -24,6 +25,7 @@ pub struct ProjectScript {
 #[derive(Clone, Copy)]
 enum FlutterScriptKind {
     Run { release: bool },
+    Attach,
     WifiConnect,
     WifiPair,
     Command(&'static [&'static str]),
@@ -42,6 +44,12 @@ const FLUTTER_SCRIPTS: &[FlutterScriptDef] = &[
         command: "flutter run",
         android_only: false,
         kind: FlutterScriptKind::Run { release: false },
+    },
+    FlutterScriptDef {
+        name: "attach",
+        command: "flutter attach",
+        android_only: false,
+        kind: FlutterScriptKind::Attach,
     },
     FlutterScriptDef {
         name: "run:release",
@@ -92,6 +100,92 @@ const FLUTTER_SCRIPTS: &[FlutterScriptDef] = &[
         kind: FlutterScriptKind::Command(&["test"]),
     },
 ];
+
+fn is_valid_android_package(value: &str) -> bool {
+    if value.is_empty() || value.len() > 128 || !value.contains('.') {
+        return false;
+    }
+    value.split('.').all(|segment| {
+        let mut chars = segment.chars();
+        matches!(chars.next(), Some(first) if first.is_ascii_alphabetic())
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    })
+}
+
+fn parse_android_application_id(content: &str) -> Option<String> {
+    let mut in_block_comment = false;
+    for raw_line in content.lines() {
+        let mut cleaned = String::with_capacity(raw_line.len());
+        let bytes = raw_line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if in_block_comment {
+                if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                in_block_comment = true;
+                i += 2;
+            } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                break;
+            } else {
+                cleaned.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+        let mut rest = cleaned.as_str();
+        while let Some(pos) = rest.find("applicationId") {
+            let before_ok = pos == 0
+                || !rest.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                    && rest.as_bytes()[pos - 1] != b'_';
+            let after = &rest[pos + "applicationId".len()..];
+            let after_ok = after
+                .bytes()
+                .next()
+                .is_some_and(|byte| byte.is_ascii_whitespace() || byte == b'=');
+            if before_ok && after_ok {
+                let mut trimmed = after.trim_start();
+                if let Some(stripped) = trimmed.strip_prefix('=') {
+                    trimmed = stripped.trim_start();
+                }
+                if let Some(quote) = trimmed
+                    .chars()
+                    .next()
+                    .filter(|ch| *ch == '"' || *ch == '\'')
+                {
+                    let inner = &trimmed[quote.len_utf8()..];
+                    if let Some(end) = inner.find(quote) {
+                        let candidate = inner[..end].trim();
+                        if is_valid_android_package(candidate) {
+                            return Some(candidate.to_owned());
+                        }
+                    }
+                }
+            }
+            rest = after;
+        }
+    }
+    None
+}
+
+fn read_android_application_id(root: &Path) -> Option<String> {
+    for relative in ["android/app/build.gradle.kts", "android/app/build.gradle"] {
+        let Ok(Some(bytes)) = read_limited_file(&root.join(relative), relative) else {
+            continue;
+        };
+        let stripped = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let Ok(content) = std::str::from_utf8(stripped) else {
+            continue;
+        };
+        if let Some(package) = parse_android_application_id(content) {
+            return Some(package);
+        }
+    }
+    None
+}
 
 fn read_limited_file(path: &Path, label: &str) -> Result<Option<Vec<u8>>, String> {
     let file = match fs::File::open(path) {
@@ -260,6 +354,8 @@ enum LaunchKind {
     Flutter {
         args: Vec<String>,
         auto_connect_wifi: bool,
+        debug_attach_loop: bool,
+        android_package: Option<String>,
     },
     AndroidWifiConnect,
     AndroidWifiPair,
@@ -271,7 +367,12 @@ struct LaunchSpec {
     display: String,
 }
 
-fn resolve_launch_spec(manager: &str, name: &str, has_android: bool) -> Result<LaunchSpec, String> {
+fn resolve_launch_spec(
+    root: &Path,
+    manager: &str,
+    name: &str,
+    has_android: bool,
+) -> Result<LaunchSpec, String> {
     if manager == "flutter" {
         let def = FLUTTER_SCRIPTS
             .iter()
@@ -285,12 +386,30 @@ fn resolve_launch_spec(manager: &str, name: &str, has_android: bool) -> Result<L
                     vec!["run".into()]
                 },
                 auto_connect_wifi: has_android,
+                debug_attach_loop: !release,
+                android_package: if !release && has_android {
+                    read_android_application_id(root)
+                } else {
+                    None
+                },
+            },
+            FlutterScriptKind::Attach => LaunchKind::Flutter {
+                args: vec!["attach".into()],
+                auto_connect_wifi: has_android,
+                debug_attach_loop: true,
+                android_package: if has_android {
+                    read_android_application_id(root)
+                } else {
+                    None
+                },
             },
             FlutterScriptKind::WifiConnect => LaunchKind::AndroidWifiConnect,
             FlutterScriptKind::WifiPair => LaunchKind::AndroidWifiPair,
             FlutterScriptKind::Command(args) => LaunchKind::Flutter {
                 args: args.iter().map(|arg| (*arg).to_owned()).collect(),
                 auto_connect_wifi: false,
+                debug_attach_loop: false,
+                android_package: None,
             },
         };
         Ok(LaunchSpec {
@@ -324,7 +443,7 @@ fn validate_run(
     if script.command != expected_command || info.manager != expected_manager {
         return Err("脚本或包管理器已变化，请刷新脚本列表后重试。".into());
     }
-    resolve_launch_spec(&info.manager, name, root.join("android").is_dir())
+    resolve_launch_spec(root, &info.manager, name, root.join("android").is_dir())
 }
 
 #[cfg(windows)]
@@ -356,7 +475,7 @@ fn powershell_executable() -> String {
 }
 
 #[cfg(windows)]
-const PS_ADB_HELPERS: &str = "function _F{$c=Get-Command 'adb.exe','adb' -EA 0|Select -First 1;if($c){return $c.Source};foreach($d in @($env:ANDROID_HOME,$env:ANDROID_SDK_ROOT,$(if($env:LOCALAPPDATA){Join-Path $env:LOCALAPPDATA 'Android\\Sdk'}))){if($d){$p=Join-Path $d 'platform-tools\\adb.exe';if(Test-Path -LiteralPath $p){return $p}}}};function _M($a,$pat,$n){$r=@();for($i=0;$i -lt $n;$i++){foreach($l in (& $a 'mdns' 'services' 2>$null)){if($l -match ($pat+'\\.?\\s+(\\S+:\\d+)')){$r+=$Matches[1]}};$r=@($r|Select -Unique);if($r.Count -gt 0){return $r};if($i+1 -lt $n){Start-Sleep -Milliseconds 900}};return @()}";
+const PS_ADB_HELPERS: &str = "function _F{$c=Get-Command 'adb' -EA 0|Select -First 1;if($c){return $c.Source};foreach($d in @($env:ANDROID_HOME,$env:ANDROID_SDK_ROOT,$(if($env:LOCALAPPDATA){Join-Path $env:LOCALAPPDATA 'Android\\Sdk'}))){if($d){$p=Join-Path $d 'platform-tools\\adb.exe';if(Test-Path -LiteralPath $p){return $p}}}};function _M($a,$pat,$n){$r=@();for($i=0;$i -lt $n;$i++){foreach($l in (& $a 'mdns' 'services' 2>$null)){if($l -match ($pat+'\\.?\\s+(\\S+:\\d+)')){$r+=$Matches[1]}};$r=@($r|Select -Unique);if($r.Count -gt 0){return $r};if($i+1 -lt $n){Start-Sleep -Milliseconds 900}};return @()}";
 
 #[cfg(windows)]
 fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
@@ -380,24 +499,48 @@ fn powershell_script(root: &Path, spec: &LaunchSpec) -> String {
         LaunchKind::Flutter {
             args,
             auto_connect_wifi,
+            debug_attach_loop,
+            android_package,
         } => {
             let quoted_args = args
                 .iter()
                 .map(|arg| quote(arg))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let preconnect = if *auto_connect_wifi {
-                format!(
-                    "{PS_ADB_HELPERS};$ErrorActionPreference='Continue';$a=_F;if($a){{& $a 'start-server' 2>$null|Out-Null;if(-not((& $a 'devices' 2>$null) -match '^\\S+\\s+device(\\s|$)')){{foreach($t in @(_M $a '_adb-tls-connect\\._tcp' 2)){{Write-Host ('自动连接无线手机: '+$t) -ForegroundColor Cyan;$o=(& $a 'connect' $t 2>&1|Out-String).Trim();if($o){{Write-Host $o}};if($o -match 'failed|refused|cannot'){{Write-Host '提示：若未配对过此手机，请先点项目脚本 wifi:pair' -ForegroundColor Yellow}}}}}}}};$ErrorActionPreference='Stop';"
-                )
+            let need_adb = *auto_connect_wifi || android_package.is_some();
+            let helpers = if need_adb {
+                format!("{PS_ADB_HELPERS};")
             } else {
                 String::new()
             };
+            let wifi_step = if *auto_connect_wifi {
+                "if(-not((& $a 'devices' 2>$null) -match '^[^\\t]+\\tdevice(\\s|$)')){foreach($t in @(_M $a '_adb-tls-connect\\._tcp' 2)){Write-Host ('自动连接无线手机: '+$t) -ForegroundColor Cyan;$o=(& $a 'connect' $t 2>&1|Out-String).Trim();if($o){Write-Host $o};if($o -match 'failed|refused|cannot'){Write-Host '提示：若未配对过此手机，请先点项目脚本 wifi:pair' -ForegroundColor Yellow}}};"
+            } else {
+                ""
+            };
+            let keepalive_step = match android_package.as_deref() {
+                Some(package) => format!(
+                    "$pkg={};foreach($l in (& $a 'devices' 2>$null)){{if($l -match '^([^\\t]+)\\tdevice(\\s|$)'){{$s=$Matches[1];& $a '-s' $s 'shell' 'dumpsys' 'deviceidle' 'whitelist' (\"+$pkg\") 2>$null|Out-Null;& $a '-s' $s 'shell' 'appops' 'set' $pkg 'RUN_IN_BACKGROUND' 'allow' 2>$null|Out-Null;& $a '-s' $s 'shell' 'appops' 'set' $pkg 'RUN_ANY_IN_BACKGROUND' 'allow' 2>$null|Out-Null}}}};",
+                    quote(package)
+                ),
+                None => String::new(),
+            };
+            let prep_def = if need_adb {
+                format!(
+                    "$prep={{$ErrorActionPreference='Continue';try{{$a=_F;if($a){{& $a 'start-server' 2>$null|Out-Null;{wifi_step}{keepalive_step}}}}}catch{{}};$global:LASTEXITCODE=0}};"
+                )
+            } else {
+                "$prep={};".to_owned()
+            };
+            let attach_loop = if *debug_attach_loop {
+                "if(-not [Console]::IsInputRedirected){while($true){Write-Host '';$retry=Read-Host '调试连接已结束：切回手机 App 后输入 r 重新 attach（免重新编译），直接回车结束';if($retry -notmatch '^[rR]$'){break};& $prep;Write-Host 'flutter attach';& 'flutter.bat' 'attach';if($LASTEXITCODE -ne 0){Write-Host ('Script exited with code ' + $LASTEXITCODE) -ForegroundColor Red}}}"
+            } else {
+                ""
+            };
             format!(
-                "$ErrorActionPreference = 'Stop'; try {{ Set-Location -LiteralPath {}; Write-Host {}; {} & 'flutter.bat' {}; if ($LASTEXITCODE -ne 0) {{ Write-Host ('Script exited with code ' + $LASTEXITCODE) -ForegroundColor Red }} }} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}",
+                "$ErrorActionPreference = 'Stop'; try {{ Set-Location -LiteralPath {}; Write-Host {}; {helpers}{prep_def}& $prep; & 'flutter.bat' {}; if ($LASTEXITCODE -ne 0) {{ Write-Host ('Script exited with code ' + $LASTEXITCODE) -ForegroundColor Red }}; {attach_loop} }} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}",
                 quote(&directory),
                 quote(&spec.display),
-                preconnect,
                 quoted_args
             )
         }
@@ -560,15 +703,42 @@ fn shell_script(root: &Path, spec: &LaunchSpec) -> String {
         LaunchKind::Flutter {
             args,
             auto_connect_wifi,
+            debug_attach_loop,
+            android_package,
         } => {
-            let quoted_args = args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ");
-            if *auto_connect_wifi {
+            let quoted_args = args
+                .iter()
+                .map(|arg| quote(arg))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let need_adb = *auto_connect_wifi || android_package.is_some();
+            let wifi_step = if *auto_connect_wifi {
+                "if ! \"$ADB\" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; then for t in $(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 2); do printf '自动连接无线手机: %s\\n' \"$t\"; \"$ADB\" connect \"$t\"; done; fi; "
+            } else {
+                ""
+            };
+            let keepalive_step = match android_package.as_deref() {
+                Some(package) => format!(
+                    "for s in $(\"$ADB\" devices 2>/dev/null | awk 'NR>1 && $2==\"device\" {{print $1}}'); do \"$ADB\" -s \"$s\" shell dumpsys deviceidle whitelist +{} >/dev/null 2>&1 || true; \"$ADB\" -s \"$s\" shell appops set {} RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; \"$ADB\" -s \"$s\" shell appops set {} RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; done; ",
+                    quote(package),
+                    quote(package),
+                    quote(package)
+                ),
+                None => String::new(),
+            };
+            let prep = if need_adb {
                 format!(
-                    "{SH_ADB_HELPERS}; ADB=$(find_adb); if [ -n \"$ADB\" ]; then \"$ADB\" start-server >/dev/null 2>&1; if ! \"$ADB\" devices 2>/dev/null | grep -Eq '^[^[:space:]]+[[:space:]]+device([[:space:]]|$)'; then for t in $(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 2); do printf '自动连接无线手机: %s\\n' \"$t\"; \"$ADB\" connect \"$t\"; done; fi; fi; 'flutter' {quoted_args}"
+                    "{SH_ADB_HELPERS}; prep_adb(){{ ADB=$(find_adb); if [ -n \"$ADB\" ]; then \"$ADB\" start-server >/dev/null 2>&1; {wifi_step}{keepalive_step}fi; }}; "
                 )
             } else {
-                format!("'flutter' {quoted_args}")
-            }
+                "prep_adb(){ :; }; ".to_owned()
+            };
+            let attach_loop = if *debug_attach_loop {
+                "; if [ -t 0 ]; then while true; do printf '\\n调试连接已结束：切回手机 App 后输入 r 重新 attach（免重新编译），直接回车结束: '; IFS= read -r retry || break; case \"$retry\" in r|R) prep_adb; 'flutter' attach ;; *) break ;; esac; done; fi"
+            } else {
+                ""
+            };
+            format!("{prep}prep_adb; 'flutter' {quoted_args}{attach_loop}")
         }
         LaunchKind::AndroidWifiConnect => format!(
             "{SH_ADB_HELPERS}; ADB=$(find_adb); if [ -z \"$ADB\" ]; then echo '未找到 adb，请安装 Android SDK 并配置 ANDROID_HOME'; else \"$ADB\" start-server >/dev/null 2>&1; ts=$(find_mdns \"$ADB\" '_adb-tls-connect\\._tcp' 3); if [ -n \"$ts\" ]; then for t in $ts; do \"$ADB\" connect \"$t\"; done; else printf '未自动发现无线调试设备，请输入 IP:端口（回车跳过）: '; IFS= read -r m; [ -n \"$m\" ] && \"$ADB\" connect \"$m\"; fi; \"$ADB\" devices -l; fi"
@@ -817,6 +987,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_android_application_id_and_rejects_unsafe_values() {
+        assert_eq!(
+            parse_android_application_id(
+                "// applicationId = \"com.ignored.old\"\n/* applicationId = \"com.ignored.block\" */\ndefaultConfig {\n    applicationId = \"com.wuxian.punchin\"\n}"
+            )
+            .as_deref(),
+            Some("com.wuxian.punchin")
+        );
+        assert_eq!(
+            parse_android_application_id(
+                "defaultConfig {\n    applicationId 'com.wuxian.app_2'\n}"
+            )
+            .as_deref(),
+            Some("com.wuxian.app_2")
+        );
+        assert!(parse_android_application_id("applicationId = \"com.wuxian.$flavor\"").is_none());
+        assert!(parse_android_application_id("applicationId = \"com.wuxian;calc\"").is_none());
+        assert!(parse_android_application_id("applicationId = \"nodot\"").is_none());
+    }
+
+    #[test]
     fn detects_flutter_pubspec_and_skips_plain_dart_packages() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
@@ -853,6 +1044,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "run",
+                "attach",
                 "run:release",
                 "wifi:connect",
                 "wifi:pair",
@@ -864,9 +1056,10 @@ mod tests {
             ]
         );
         assert_eq!(with_android.scripts[0].command, "flutter run");
-        assert_eq!(with_android.scripts[1].command, "flutter run --release");
-        assert_eq!(with_android.scripts[2].command, "adb wifi connect");
-        assert_eq!(with_android.scripts[3].command, "adb wifi pair");
+        assert_eq!(with_android.scripts[1].command, "flutter attach");
+        assert_eq!(with_android.scripts[2].command, "flutter run --release");
+        assert_eq!(with_android.scripts[3].command, "adb wifi connect");
+        assert_eq!(with_android.scripts[4].command, "adb wifi pair");
 
         let spec = validate_run(root, "run:release", "flutter run --release", "flutter").unwrap();
         assert_eq!(
@@ -874,9 +1067,22 @@ mod tests {
             LaunchKind::Flutter {
                 args: vec!["run".into(), "--release".into()],
                 auto_connect_wifi: true,
+                debug_attach_loop: false,
+                android_package: None,
             }
         );
         assert_eq!(spec.display, "flutter run --release");
+        assert_eq!(
+            validate_run(root, "attach", "flutter attach", "flutter")
+                .unwrap()
+                .kind,
+            LaunchKind::Flutter {
+                args: vec!["attach".into()],
+                auto_connect_wifi: true,
+                debug_attach_loop: true,
+                android_package: None,
+            }
+        );
         assert_eq!(
             validate_run(root, "wifi:connect", "adb wifi connect", "flutter")
                 .unwrap()
@@ -929,7 +1135,7 @@ mod tests {
     #[test]
     fn powershell_uses_literal_directory_and_keeps_terminal_open() {
         let root = Path::new("C:\\work\\project's & demo");
-        let spec = resolve_launch_spec("pnpm", "tauri:dev", false).unwrap();
+        let spec = resolve_launch_spec(root, "pnpm", "tauri:dev", false).unwrap();
         let command = terminal_command(root, &spec);
         let args = command
             .get_args()
@@ -945,16 +1151,31 @@ mod tests {
             .unwrap()
             .contains("& 'pnpm.cmd' 'run' 'tauri:dev'"));
         assert_eq!(command.get_current_dir(), Some(root));
-        let bun_spec = resolve_launch_spec("bun", "dev", false).unwrap();
+        let bun_spec = resolve_launch_spec(root, "bun", "dev", false).unwrap();
         assert!(
             powershell_script(Path::new("\\\\?\\UNC\\server\\share"), &bun_spec)
                 .contains("'\\\\server\\share'")
         );
-        let flutter_spec = resolve_launch_spec("flutter", "run:release", true).unwrap();
+        let flutter_spec = resolve_launch_spec(root, "flutter", "run:release", true).unwrap();
         let flutter_ps = powershell_script(root, &flutter_spec);
         assert!(flutter_ps.contains("Write-Host 'flutter run --release'"));
         assert!(flutter_ps.contains("_adb-tls-connect"));
         assert!(flutter_ps.contains("& 'flutter.bat' 'run' '--release'"));
+        assert!(!flutter_ps.contains("dumpsys"));
+
+        let flutter_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(flutter_dir.path().join("android/app")).unwrap();
+        fs::write(
+            flutter_dir.path().join("android/app/build.gradle.kts"),
+            "android { defaultConfig { applicationId = \"com.wuxian.punchin\" } }",
+        )
+        .unwrap();
+        let run_spec = resolve_launch_spec(flutter_dir.path(), "flutter", "run", true).unwrap();
+        let run_ps = powershell_script(flutter_dir.path(), &run_spec);
+        assert!(run_ps.contains("'com.wuxian.punchin'"));
+        assert!(run_ps.contains("deviceidle"));
+        assert!(run_ps.contains("RUN_ANY_IN_BACKGROUND"));
+        assert!(run_ps.contains("& 'flutter.bat' 'attach'"));
     }
 
     #[cfg(windows)]
@@ -963,6 +1184,12 @@ mod tests {
         use std::os::windows::process::CommandExt;
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
+        fs::create_dir_all(root.join("android/app")).unwrap();
+        fs::write(
+            root.join("android/app/build.gradle.kts"),
+            "android { defaultConfig { applicationId = \"com.wuxian.punchin\" } }",
+        )
+        .unwrap();
         let bin = root.join("mock-bin");
         fs::create_dir(&bin).unwrap();
         let log = root.join("calls.log");
@@ -991,8 +1218,15 @@ mod tests {
             std::env::var("PATH").unwrap_or_default()
         );
         // 1. Validate PowerShell 5.1 syntax of all generated Flutter/Wi-Fi scripts.
-        for name in ["run", "run:release", "wifi:connect", "wifi:pair", "devices"] {
-            let spec = resolve_launch_spec("flutter", name, true).unwrap();
+        for name in [
+            "run",
+            "attach",
+            "run:release",
+            "wifi:connect",
+            "wifi:pair",
+            "devices",
+        ] {
+            let spec = resolve_launch_spec(root, "flutter", name, true).unwrap();
             let script = powershell_script(root, &spec);
             let check = format!(
                 "$err=$null;[void][System.Management.Automation.Language.Parser]::ParseInput(@'\n{script}\n'@,[ref]$null,[ref]$err);if($err.Count -gt 0){{Write-Error ($err -join ';');exit 1}}"
@@ -1011,7 +1245,7 @@ mod tests {
         }
 
         // 2. Execute `run` script end-to-end and verify auto Wi-Fi connect happens before flutter run.
-        let run_spec = resolve_launch_spec("flutter", "run", true).unwrap();
+        let run_spec = resolve_launch_spec(root, "flutter", "run", true).unwrap();
         let mut command = Command::new(powershell_executable());
         command
             .args([
@@ -1021,6 +1255,9 @@ mod tests {
                 &powershell_script(root, &run_spec),
             ])
             .env("PATH", &path_env)
+            .env_remove("ANDROID_HOME")
+            .env_remove("ANDROID_SDK_ROOT")
+            .stdin(Stdio::null())
             .creation_flags(0x08000000);
         let result =
             crate::process::output_with_timeout(&mut command, std::time::Duration::from_secs(30))
@@ -1047,7 +1284,7 @@ mod tests {
             &root,
             serde_json::json!({"name": "easygit-script-test", "version": "1.0.0", "scripts": {"verify:cwd": "node -e \"require('fs').writeFileSync('script-ran.txt', process.cwd())\""}}),
         );
-        let spec = resolve_launch_spec("npm", "verify:cwd", false).unwrap();
+        let spec = resolve_launch_spec(&root, "npm", "verify:cwd", false).unwrap();
         let mut command = Command::new("powershell.exe");
         command
             .args([
@@ -1083,7 +1320,13 @@ mod tests {
     #[test]
     fn encoded_powershell_args_roundtrip_unicode_and_special_characters() {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let spec = resolve_launch_spec("pnpm", "dev:local", false).unwrap();
+        let spec = resolve_launch_spec(
+            Path::new("C:\\项目\\O'Brien & demo"),
+            "pnpm",
+            "dev:local",
+            false,
+        )
+        .unwrap();
         let script = powershell_script(Path::new("C:\\项目\\O'Brien & demo"), &spec);
         let args = encoded_powershell_args(&script, true);
         let encoded = args

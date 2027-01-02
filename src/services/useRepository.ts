@@ -12,7 +12,13 @@ export interface Notice { id: string; message: string; error: boolean }
 export interface RepositoryTask { kind: string; label: string; cancellable?: boolean; cancelling?: boolean }
 interface RemoteRequest { path: string; session: number; reading: boolean; promise: Promise<boolean>; complete: (updated: boolean) => void }
 interface RefreshRequest { path: string; token: number; promise: Promise<boolean>; notified: boolean; force: boolean }
+interface PendingSwitch { path: string; token: number; promise: Promise<boolean> }
 const RECENTS_KEY = 'esaygit.recent.v1';
+const SNAPSHOT_CACHE_LIMIT = 24;
+function cacheKey(path: string): string {
+  const normalized = path.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[a-z]:/i.test(normalized) ? normalized.toLowerCase() : normalized;
+}
 function loadRecents(): RecentRepository[] {
   try {
     const data: unknown = JSON.parse(appStorage.getItem(RECENTS_KEY) ?? '[]');
@@ -34,14 +40,30 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
   const [activities, setActivities] = useState<Activity[]>([]);
   const [gitVersion, setGitVersion] = useState('');
   const snapshotRef = useRef(snapshot);
+  const snapshotCache = useRef(new Map<string, RepositorySnapshot>());
   const generation = useRef(0);
   const busyRef = useRef(false);
+  const writeBusyRef = useRef(false);
+  const pendingSwitch = useRef<PendingSwitch | null>(null);
+  const pendingColdOpen = useRef<PendingSwitch | null>(null);
   const refreshRequest = useRef<RefreshRequest | null>(null);
   const session = useRef(0);
   const remoteRequest = useRef<RemoteRequest | null>(null);
   const [remoteSync, setRemoteSync] = useState<{ request: RemoteRequest; fetched: boolean } | null>(null);
   const hasRepository = Boolean(snapshot.path);
   snapshotRef.current = snapshot;
+
+  const rememberSnapshot = useCallback((next: RepositorySnapshot) => {
+    if (!next.path) return;
+    const key = cacheKey(next.path);
+    const cache = snapshotCache.current;
+    cache.delete(key);
+    cache.set(key, next);
+    if (cache.size > SNAPSHOT_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+  }, []);
 
   const notify = useCallback((message: string, error = false, details?: string) => {
     const id = crypto.randomUUID();
@@ -64,7 +86,7 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
     remoteRequest.current = request;
     setRemoteSync({ request, fetched: false });
     // Fetch runs independently of the selected workspace and never locks navigation.
-    // Re-read after it completes: its returned snapshot may predate another local action.
+    // Re-read after it completes: a local action may have occurred during the network fetch.
     void git.fetch(request.path).then(() => {
       if (remoteRequest.current !== request) return request.complete(false);
       setRemoteSync({ request, fetched: true });
@@ -80,38 +102,121 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
   }, [notify]);
 
   const open = useCallback(async (path: string, setup?: { load: () => Promise<RepositorySnapshot>; kind: string; label: string; onError: (message: string) => void }) => {
-    if (busyRef.current) return false;
-    if (!await confirmPendingChanges() || busyRef.current) return false;
-    busyRef.current = true;
-    setBusy(true);
-    setActiveOperation(setup ? { kind: setup.kind, label: setup.label } : { kind: 'open', label: '正在打开仓库…' });
+    if (setup ? busyRef.current : writeBusyRef.current) return false;
+    if (!await confirmPendingChanges() || (setup ? busyRef.current : writeBusyRef.current)) return false;
+
+    const trimmed = path.trim();
+    const key = cacheKey(trimmed);
+    const activeCold = pendingColdOpen.current;
+    if (!setup && activeCold && activeCold.path === key && activeCold.token === generation.current) {
+      return activeCold.promise;
+    }
+    const cached = !setup ? snapshotCache.current.get(key) : undefined;
+    const useCachedPreview = Boolean(cached && cacheKey(cached.path) !== cacheKey(snapshotRef.current.path));
     const token = ++generation.current;
-    try {
-      const next = setup ? await setup.load() : await git.open(path.trim());
-      if (token !== generation.current) return false;
+    const previous = snapshotRef.current;
+
+    if (setup) {
+      writeBusyRef.current = true;
+      busyRef.current = true;
+      setBusy(true);
+      setActiveOperation({ kind: setup.kind, label: setup.label });
+    } else if (useCachedPreview && cached) {
+      // Switch immediately to the cached snapshot so revisiting a repository feels instant,
+      // then revalidate in the background without locking navigation.
+      busyRef.current = false;
+      setBusy(false);
+      setActiveOperation(null);
       session.current++;
       remoteRequest.current?.complete(false);
       remoteRequest.current = null;
       setRemoteSync(null);
-      snapshotRef.current = next;
-      setSnapshot(next);
+      snapshotRef.current = cached;
+      setSnapshot(cached);
       setRecents(current => {
-        const updated = [{ name: next.name, path: next.path }, ...current.filter(item => item.path !== next.path)];
+        const updated = [{ name: cached.name, path: cached.path }, ...current.filter(item => item.path !== cached.path)];
         remember(updated);
         return updated;
       });
-      notify(`已打开 ${next.name}`);
-      if (setup?.kind !== 'clone') void fetch();
-      return true;
-    } catch (error) {
-      const message = setup?.kind === 'clone' && !/^[\u3400-\u9fff]/.test(gitErrorMessage(error))
-        ? formatFetchError(error).replace('获取远程更新失败：', '克隆失败：') : gitErrorMessage(error);
-      setup?.onError(message);
-      notify(message, true, message === gitErrorMessage(error) ? undefined : gitErrorMessage(error));
-      return false;
+    } else {
+      busyRef.current = true;
+      setBusy(true);
+      setActiveOperation({ kind: 'open', label: '正在打开仓库…' });
     }
-    finally { busyRef.current = false; setBusy(false); setActiveOperation(null); }
-  }, [fetch, notify]);
+
+    const work = (async () => {
+      try {
+        const next = setup ? await setup.load() : await git.open(trimmed);
+        if (token !== generation.current) return false;
+        rememberSnapshot(next);
+        if (useCachedPreview && cached) {
+          const unchanged = Boolean(next.revision && cached.revision && next.revision === cached.revision && next.path === cached.path);
+          if (!unchanged) {
+            snapshotRef.current = next;
+            setSnapshot(next);
+          }
+          if (next.path !== cached.path || next.name !== cached.name) {
+            setRecents(current => {
+              const updated = [{ name: next.name, path: next.path }, ...current.filter(item => item.path !== next.path && item.path !== cached.path)];
+              remember(updated);
+              return updated;
+            });
+          }
+        } else {
+          session.current++;
+          remoteRequest.current?.complete(false);
+          remoteRequest.current = null;
+          setRemoteSync(null);
+          snapshotRef.current = next;
+          setSnapshot(next);
+          setRecents(current => {
+            const updated = [{ name: next.name, path: next.path }, ...current.filter(item => item.path !== next.path)];
+            remember(updated);
+            return updated;
+          });
+        }
+        notify(`已打开 ${next.name}`);
+        if (setup?.kind !== 'clone') void fetch();
+        return true;
+      } catch (error) {
+        if (!setup) snapshotCache.current.delete(key);
+        if (token !== generation.current) return false;
+        if (useCachedPreview && cached && snapshotRef.current.path === cached.path) {
+          session.current++;
+          remoteRequest.current?.complete(false);
+          remoteRequest.current = null;
+          setRemoteSync(null);
+          snapshotRef.current = previous;
+          setSnapshot(previous);
+        }
+        const message = setup?.kind === 'clone' && !/^[\u3400-\u9fff]/.test(gitErrorMessage(error))
+          ? formatFetchError(error).replace('获取远程更新失败：', '克隆失败：') : gitErrorMessage(error);
+        setup?.onError(message);
+        notify(message, true, message === gitErrorMessage(error) ? undefined : gitErrorMessage(error));
+        return false;
+      } finally {
+        if (pendingSwitch.current?.token === token) pendingSwitch.current = null;
+        if (pendingColdOpen.current?.token === token) pendingColdOpen.current = null;
+        if (setup) {
+          writeBusyRef.current = false;
+          busyRef.current = false;
+          setBusy(false);
+          setActiveOperation(null);
+        } else if (!useCachedPreview && token === generation.current) {
+          busyRef.current = false;
+          setBusy(false);
+          setActiveOperation(null);
+        }
+      }
+    })();
+
+    if (useCachedPreview && cached) {
+      pendingSwitch.current = { path: cached.path, token, promise: work };
+    } else if (!setup) {
+      pendingColdOpen.current = { path: key, token, promise: work };
+    }
+    return work;
+  }, [fetch, notify, rememberSnapshot]);
 
   const setupRepository = (request: NewRepositoryRequest, onProgress: (update: CloneProgress) => void, onError: (message: string) => void) => open('', {
     kind: request.kind,
@@ -144,11 +249,16 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
   const refresh = useCallback(async (quiet = false, message = '仓库状态已刷新') => {
     const path = snapshotRef.current.path;
     if (!path || busyRef.current) return false;
+    const activeSwitch = pendingSwitch.current;
+    if (activeSwitch && activeSwitch.path === path && activeSwitch.token === generation.current) {
+      return activeSwitch.promise;
+    }
     const token = generation.current;
     let request = refreshRequest.current;
     if (!request || request.path !== path || request.token !== token) {
       const promise = git.open(path).then(next => {
         if (token !== generation.current || busyRef.current) return false;
+        rememberSnapshot(next);
         // Keep object identity on unchanged quiet reads, avoiding downstream
         // diff/script reads and renders. Explicit refresh always reloads.
         if (!request?.force && next.revision && next.path === snapshotRef.current.path && next.revision === snapshotRef.current.revision) return true;
@@ -178,7 +288,7 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
       if (refreshRequest.current === request) refreshRequest.current = null;
       if (!quiet) { refreshCount.current--; setRefreshing(refreshCount.current > 0); }
     }
-  }, [notify]);
+  }, [notify, rememberSnapshot]);
 
   useEffect(() => {
     if (busy || busyRef.current || !remoteSync?.fetched) return;
@@ -259,18 +369,28 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
     };
   }, [hasRepository, snapshot.path, refresh, editorDocument]);
 
+  const waitPendingSwitch = async (expectedPath: string): Promise<boolean> => {
+    const activeSwitch = pendingSwitch.current;
+    if (!activeSwitch || activeSwitch.path !== expectedPath) return true;
+    const ok = await activeSwitch.promise;
+    return ok && snapshotRef.current.path === expectedPath;
+  };
+
   const run = useCallback(async (label: string | ((snapshot: RepositorySnapshot) => { message: string; error?: boolean }), operation: (path: string) => Promise<RepositorySnapshot>, formatError: (error: unknown) => string = String, task: RepositoryTask = { kind: 'operation', label: '正在执行仓库操作…' }, { confirmDrafts = true } = {}) => {
     if (busyRef.current || !snapshotRef.current.path) return false;
     const expectedPath = snapshotRef.current.path;
     if ((confirmDrafts && !await confirmPendingChanges()) || busyRef.current || snapshotRef.current.path !== expectedPath) return false;
+    writeBusyRef.current = true;
     busyRef.current = true;
     setBusy(true);
-    const current = snapshotRef.current;
     setActiveOperation(task);
-    const token = ++generation.current;
     try {
+      if (!await waitPendingSwitch(expectedPath)) return false;
+      const current = snapshotRef.current;
+      const token = ++generation.current;
       const next = await operation(current.path);
       if (token !== generation.current) return false;
+      rememberSnapshot(next);
       snapshotRef.current = next;
       setSnapshot(next);
       const result = typeof label === 'string' ? { message: label } : label(next);
@@ -283,22 +403,28 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
       notify(message, !cancelled, cancelled || message === raw || message === String(error) ? undefined : raw);
       return false;
     }
-    finally { busyRef.current = false; setBusy(false); setActiveOperation(null); }
-  }, [notify]);
+    finally { writeBusyRef.current = false; busyRef.current = false; setBusy(false); setActiveOperation(null); }
+  }, [notify, rememberSnapshot]);
 
   const saveFile = async (expectedPath: string, file: string, revision: string, content: string): Promise<ProjectText | null> => {
     if (busyRef.current || snapshotRef.current.path !== expectedPath) return null;
+    writeBusyRef.current = true;
     busyRef.current = true;
     setBusy(true);
     setActiveOperation({ kind: 'save', label: `正在保存 ${file}…` });
-    const token = ++generation.current;
     try {
+      if (!await waitPendingSwitch(expectedPath)) return null;
+      const token = ++generation.current;
       const result = await project.saveFile(expectedPath, file, revision, content);
       if (token !== generation.current) return null;
-      if (result.snapshot) { snapshotRef.current = result.snapshot; setSnapshot(result.snapshot); }
+      if (result.snapshot) {
+        rememberSnapshot(result.snapshot);
+        snapshotRef.current = result.snapshot;
+        setSnapshot(result.snapshot);
+      }
       notify(result.refreshError ? `文件已保存，Git 状态刷新失败：${result.refreshError}` : `已保存 ${file}`, Boolean(result.refreshError));
       return result.file;
-    } finally { busyRef.current = false; setBusy(false); setActiveOperation(null); }
+    } finally { writeBusyRef.current = false; busyRef.current = false; setBusy(false); setActiveOperation(null); }
   };
 
   const runOutcome = async (label: string, action: (path: string) => Promise<PullResult>, task: RepositoryTask) => {
@@ -405,13 +531,16 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
     if (busyRef.current || !snapshotRef.current.path) return false;
     const expectedPath = snapshotRef.current.path;
     if (!await confirmPendingChanges() || busyRef.current || snapshotRef.current.path !== expectedPath) return false;
+    writeBusyRef.current = true;
     busyRef.current = true;
     setBusy(true);
     setActiveOperation({ kind: 'merge', label: `正在合并 ${preview.source} → ${preview.localTarget}…` });
-    const token = ++generation.current;
     try {
+      if (!await waitPendingSwitch(expectedPath)) return false;
+      const token = ++generation.current;
       const result = await git.mergeBranches(snapshotRef.current.path, preview);
       if (token !== generation.current) return false;
+      rememberSnapshot(result.snapshot);
       snapshotRef.current = result.snapshot;
       setSnapshot(result.snapshot);
       if (result.merged) notify(preview.targetRemote ? `已将 ${preview.source} 合并到本地 ${preview.localTarget}，请推送到 ${preview.target}` : `已将 ${preview.source} 合并到 ${preview.target}`);
@@ -422,17 +551,24 @@ export function useRepository(onReady: () => void, editorDocument?: Document | n
       notify(String(error), true);
       return false;
     } finally {
+      writeBusyRef.current = false;
       busyRef.current = false;
       setBusy(false);
       setActiveOperation(null);
     }
-  }, [notify]);
+  }, [notify, rememberSnapshot]);
   const removeWorkspace = useCallback((workspace: RecentRepository) => {
-    if (busyRef.current) return false;
+    if (writeBusyRef.current) return false;
+    snapshotCache.current.delete(cacheKey(workspace.path));
     if (snapshotRef.current.path === workspace.path) {
       // Invalidate background refreshes before clearing the selected workspace.
       generation.current++;
       session.current++;
+      pendingSwitch.current = null;
+      pendingColdOpen.current = null;
+      busyRef.current = false;
+      setBusy(false);
+      setActiveOperation(null);
       remoteRequest.current?.complete(false);
       remoteRequest.current = null;
       setRemoteSync(null);

@@ -43,7 +43,7 @@ pub fn history_page(path: &str, query: HistoryQuery) -> Result<HistoryPage, Stri
     if query.query.len() > 256 || query.offset > 1_000_000 {
         return Err("历史查询范围或关键词过长。".into());
     }
-    super::with_repository(path, |root| {
+    super::with_repository_read(path, |root| {
         let head = super::optional_text(root, &["rev-parse", "--verify", "HEAD"])?;
         let branch = super::optional_text(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?
             .unwrap_or_else(|| "HEAD".into());

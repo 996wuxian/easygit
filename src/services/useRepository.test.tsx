@@ -13,17 +13,17 @@ let repository: ReturnType<typeof useRepository>;
 let host: HTMLDivElement;
 let root: Root;
 function Harness() { repository = useRepository(ready); return null; }
-function deferred() {
-  let resolve!: (value: RepositorySnapshot) => void;
+function deferred<T = RepositorySnapshot>() {
+  let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<RepositorySnapshot>((done, fail) => { resolve = done; reject = fail; });
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
   vi.spyOn(git, 'open').mockResolvedValue(initial);
-  vi.spyOn(git, 'fetch').mockResolvedValue(initial);
+  vi.spyOn(git, 'fetch').mockResolvedValue(undefined);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -292,7 +292,7 @@ describe('仓库刷新协调', () => {
 
 const remote = { ...initial, remote: 'https://example.invalid/alpha.git', head: 'local', hasUpstream: true };
 const updated = { ...remote, behind: 2, upstream: { name: 'origin/main', hash: 'remote-tip' }, branches: [{ name: 'origin/feature', current: false, remote: true, lastCommitDate: null, head: 'remote-tip' }] };
-async function openRemote(network: ReturnType<typeof deferred>) {
+async function openRemote(network: ReturnType<typeof deferred<void>>) {
   vi.mocked(git.fetch).mockReturnValueOnce(network.promise);
   vi.mocked(git.open).mockResolvedValue(remote);
   await act(async () => { await repository.open(remote.path); });
@@ -305,7 +305,7 @@ describe('打开项目后获取远程更新', () => {
   });
 
   it('先展示本地内容，后台获取后刷新远程分支和落后数量，手动请求复用本次同步', async () => {
-    const network = deferred();
+    const network = deferred<void>();
     await openRemote(network);
     expect(repository.snapshot).toBe(remote);
     expect(repository.busy).toBe(false);
@@ -315,7 +315,7 @@ describe('打开项目后获取远程更新', () => {
     await act(async () => { joined = repository.fetch(); });
     expect(git.fetch).toHaveBeenCalledTimes(1);
     vi.mocked(git.open).mockResolvedValue(updated);
-    await act(async () => { network.resolve(remote); });
+    await act(async () => { network.resolve(undefined); });
     expect(await joined).toBe(true);
     expect(repository.snapshot).toBe(updated);
     expect(repository.syncing).toBe(false);
@@ -323,27 +323,27 @@ describe('打开项目后获取远程更新', () => {
   });
 
   it('同步结束时使旧的本地刷新失效，避免重新显示过期的远程状态', async () => {
-    const network = deferred();
+    const network = deferred<void>();
     const stale = deferred();
     await openRemote(network);
     vi.mocked(git.open).mockReturnValueOnce(stale.promise).mockResolvedValue(updated);
     let oldRefresh!: Promise<boolean>;
     await act(async () => { oldRefresh = repository.refresh(true); });
-    await act(async () => { network.resolve(remote); });
+    await act(async () => { network.resolve(undefined); });
     expect(repository.snapshot).toBe(updated);
     await act(async () => { stale.resolve(remote); await oldRefresh; });
     expect(repository.snapshot).toBe(updated);
   });
 
   it('同步期间的写操作完成后才重新读取，保留最新暂存结果', async () => {
-    const network = deferred();
+    const network = deferred<void>();
     const write = deferred();
     await openRemote(network);
     vi.spyOn(git, 'stage').mockReturnValueOnce(write.promise);
     let writing!: Promise<boolean>;
     await act(async () => { writing = repository.stage(['README.md']); });
     const reads = vi.mocked(git.open).mock.calls.length;
-    await act(async () => { network.resolve(remote); });
+    await act(async () => { network.resolve(undefined); });
     expect(repository.busy).toBe(true);
     expect(git.open).toHaveBeenCalledTimes(reads);
     const staged = { ...updated, head: 'written', files: [{ path: 'README.md', oldPath: null, indexStatus: 'M', worktreeStatus: ' ', staged: true, unstaged: false, untracked: false, conflicted: false }] };
@@ -354,11 +354,11 @@ describe('打开项目后获取远程更新', () => {
   });
 
   it('远程状态读取期间发生写操作时重读最新状态', async () => {
-    const network = deferred();
+    const network = deferred<void>();
     const stale = deferred();
     await openRemote(network);
     vi.mocked(git.open).mockReturnValueOnce(stale.promise);
-    await act(async () => { network.resolve(remote); });
+    await act(async () => { network.resolve(undefined); });
     const written = { ...updated, head: 'new-local-commit' };
     vi.spyOn(git, 'commit').mockResolvedValueOnce(written);
     await act(async () => { await repository.commit('new local commit'); });
@@ -369,8 +369,8 @@ describe('打开项目后获取远程更新', () => {
   });
 
   it('切换项目不等待网络，旧项目的成功或失败均不覆盖当前项目', async () => {
-    const alpha = deferred();
-    const beta = deferred();
+    const alpha = deferred<void>();
+    const beta = deferred<void>();
     await openRemote(alpha);
     const other = { ...remote, name: 'Beta', path: 'X:/Projects/Beta' };
     vi.mocked(git.open).mockResolvedValue(other);
@@ -383,29 +383,29 @@ describe('打开项目后获取远程更新', () => {
     expect(repository.syncing).toBe(true);
     const latest = { ...other, behind: 3 };
     vi.mocked(git.open).mockResolvedValue(latest);
-    await act(async () => { beta.resolve(other); });
+    await act(async () => { beta.resolve(undefined); });
     expect(repository.snapshot).toBe(latest);
     expect(repository.syncing).toBe(false);
   });
 
   it('切走又切回同一路径时仍隔离旧会话的结果', async () => {
-    const old = deferred();
+    const old = deferred<void>();
     await openRemote(old);
     const other = { ...initial, path: 'X:/Projects/Beta', name: 'Beta' };
     vi.mocked(git.open).mockResolvedValueOnce(other);
     await act(async () => { await repository.open(other.path); });
-    const current = deferred();
+    const current = deferred<void>();
     await openRemote(current);
-    await act(async () => { old.resolve({ ...updated, behind: 10 }); });
+    await act(async () => { old.resolve(undefined); });
     expect(repository.snapshot).toBe(remote);
     expect(repository.syncing).toBe(true);
     vi.mocked(git.open).mockResolvedValue(updated);
-    await act(async () => { current.resolve(remote); });
+    await act(async () => { current.resolve(undefined); });
     expect(repository.snapshot).toBe(updated);
   });
 
   it('网络失败保留本地内容，并允许手动重试', async () => {
-    const network = deferred();
+    const network = deferred<void>();
     await openRemote(network);
     await act(async () => { network.reject(new Error('offline')); });
     expect(repository.snapshot).toBe(remote);
@@ -421,12 +421,108 @@ describe('打开项目后获取远程更新', () => {
   });
 
   it('移除当前项目后不会被后台同步重新打开', async () => {
-    const network = deferred();
+    const network = deferred<void>();
     await openRemote(network);
     await act(async () => { expect(repository.removeWorkspace(remote)).toBe(true); });
-    await act(async () => { network.resolve(updated); });
+    await act(async () => { network.resolve(undefined); });
     expect(repository.hasRepository).toBe(false);
     expect(repository.syncing).toBe(false);
     expect(repository.snapshot.path).toBe('');
+  });
+});
+
+describe('项目快速切换与缓存优化', () => {
+  it('切回已访问项目立即展示缓存快照，版本不变保留引用，有变化时无感更新', async () => {
+    const alpha = { ...initial, revision: 'alpha-v1' };
+    const beta = { ...emptyRepository(), name: 'Beta', path: 'X:/Projects/Beta', branch: 'dev', revision: 'beta-v1' };
+    vi.mocked(git.open).mockResolvedValueOnce(alpha).mockResolvedValueOnce(beta);
+    await act(async () => { await repository.open(alpha.path); });
+    await act(async () => { await repository.open(beta.path); });
+    expect(repository.snapshot).toBe(alpha.path === beta.path ? alpha : beta);
+
+    const revalidate = deferred();
+    vi.mocked(git.open).mockReturnValueOnce(revalidate.promise);
+    let switching!: Promise<boolean>;
+    await act(async () => { switching = repository.open(alpha.path); });
+    // 立即展示缓存快照且不阻塞界面操作
+    expect(repository.snapshot).toBe(alpha);
+    expect(repository.busy).toBe(false);
+
+    // 后台返回相同 revision 时保留对象引用，避免下游无谓重刷
+    await act(async () => { revalidate.resolve({ ...alpha }); expect(await switching).toBe(true); });
+    expect(repository.snapshot).toBe(alpha);
+
+    // 切回 Beta 且后台返回更新后的 revision 时自动刷新到最新快照
+    const betaUpdated = { ...beta, revision: 'beta-v2', head: 'new-head' };
+    const revalidateBeta = deferred();
+    vi.mocked(git.open).mockReturnValueOnce(revalidateBeta.promise);
+    await act(async () => { switching = repository.open(beta.path); });
+    expect(repository.snapshot).toBe(beta);
+    await act(async () => { revalidateBeta.resolve(betaUpdated); expect(await switching).toBe(true); });
+    expect(repository.snapshot).toBe(betaUpdated);
+  });
+
+  it('冷切换慢仓库时允许中途改点其他项目抢占，并忽略过期切换结果', async () => {
+    const slow = deferred();
+    const fast = deferred();
+    const slowRepo = { ...emptyRepository(), name: 'Slow', path: 'X:/Projects/Slow', branch: 'main', revision: 's1' };
+    const fastRepo = { ...emptyRepository(), name: 'Fast', path: 'X:/Projects/Fast', branch: 'main', revision: 'f1' };
+    vi.mocked(git.open).mockReturnValueOnce(slow.promise).mockReturnValueOnce(fast.promise);
+
+    let slowSwitch!: Promise<boolean>;
+    let fastSwitch!: Promise<boolean>;
+    await act(async () => { slowSwitch = repository.open(slowRepo.path); });
+    expect(repository.activeOperation?.kind).toBe('open');
+
+    // 无需等待 Slow 完成，直接抢占切换到 Fast
+    await act(async () => { fastSwitch = repository.open(fastRepo.path); });
+    await act(async () => { fast.resolve(fastRepo); expect(await fastSwitch).toBe(true); });
+    expect(repository.snapshot).toBe(fastRepo);
+    expect(repository.busy).toBe(false);
+
+    // 迟到的 Slow 结果或失败均不影响当前 Fast 仓库
+    await act(async () => { slow.reject(new Error('slow failed')); expect(await slowSwitch).toBe(false); });
+    expect(repository.snapshot).toBe(fastRepo);
+    expect(repository.notices.at(-1)?.message).toBe('已打开 Fast');
+  });
+
+  it('缓存瞬切后校验完成前发起写操作会等待校验，目录失效时回滚并取消写入', async () => {
+    const alpha = { ...initial, revision: 'alpha-v1' };
+    const beta = { ...emptyRepository(), name: 'Beta', path: 'X:/Projects/Beta', branch: 'main', revision: 'beta-v1' };
+    vi.mocked(git.open).mockResolvedValueOnce(alpha).mockResolvedValueOnce(beta);
+    await act(async () => { await repository.open(alpha.path); });
+    await act(async () => { await repository.open(beta.path); });
+
+    // 切回 Alpha，后台校验期间立即触发暂存：写操作等待校验完成后才执行
+    const revalidate = deferred();
+    const staged = { ...alpha, revision: 'alpha-v2' };
+    vi.mocked(git.open).mockReturnValueOnce(revalidate.promise);
+    const stageSpy = vi.spyOn(git, 'stage').mockResolvedValueOnce(staged);
+
+    let switching!: Promise<boolean>;
+    let staging!: Promise<boolean>;
+    await act(async () => { switching = repository.open(alpha.path); });
+    expect(repository.snapshot).toBe(alpha);
+    await act(async () => { staging = repository.stage(['a.ts']); });
+    expect(stageSpy).not.toHaveBeenCalled();
+
+    await act(async () => { revalidate.resolve({ ...alpha }); await Promise.all([switching, staging]); });
+    expect(stageSpy).toHaveBeenCalledTimes(1);
+    expect(repository.snapshot).toBe(staged);
+
+    // 切回 Beta 但后台发现目录已失效：回滚到 Alpha 且取消写操作
+    const broken = deferred();
+    vi.mocked(git.open).mockReturnValueOnce(broken.promise);
+    await act(async () => { switching = repository.open(beta.path); });
+    expect(repository.snapshot).toBe(beta);
+    await act(async () => { staging = repository.stage(['b.ts']); });
+    await act(async () => {
+      broken.reject(new Error('仓库路径不存在'));
+      expect(await switching).toBe(false);
+      expect(await staging).toBe(false);
+    });
+    expect(stageSpy).toHaveBeenCalledTimes(1);
+    expect(repository.snapshot).toBe(staged);
+    expect(repository.notices.at(-1)).toMatchObject({ message: expect.stringContaining('仓库路径不存在'), error: true });
   });
 });

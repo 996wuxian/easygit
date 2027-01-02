@@ -1,5 +1,8 @@
 use super::comparison::{compare_contents, FileComparison};
-use super::{run, run_text, snapshot, validate_files, with_repository, RepositorySnapshot};
+use super::{
+    run, run_text, snapshot, validate_files, with_repository, with_repository_read,
+    RepositorySnapshot,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::hash_map::DefaultHasher,
@@ -175,7 +178,7 @@ fn has_markers(content: &str, size: usize) -> bool {
 
 pub fn read_conflict(path: &str, file: &str) -> Result<ConflictFile, String> {
     validate_files(&[file.to_owned()])?;
-    with_repository(path, |root| read_at(root, file, true))
+    with_repository_read(path, |root| read_at(root, file, true))
 }
 
 pub fn resolve_conflict(

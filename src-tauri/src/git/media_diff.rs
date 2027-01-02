@@ -2,7 +2,7 @@ use super::{
     comparison::{head_object, index_object, tree_object, version_paths, GitVersionObject},
     files::{image_mime, safe_path},
     inspect::{commit_hash, files},
-    run, run_text, validate_files, with_repository,
+    run, run_text, validate_files, with_repository_read,
 };
 use std::{fs, io, io::Read, path::Path};
 
@@ -149,7 +149,7 @@ pub fn read_file_media(
     original: bool,
 ) -> Result<Vec<u8>, String> {
     validate_files(&[file.to_owned()])?;
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let version_path = if original {
             version_paths(root, file, staged)?.0
         } else {
@@ -182,7 +182,7 @@ pub fn read_commit_media(
     compare_base: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     validate_files(&[file.to_owned()])?;
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let target = commit_hash(root, commit)?;
         let parents = run_text(root, &["rev-list", "--parents", "-n", "1", &target])?;
         let explicit = compare_base
@@ -217,7 +217,7 @@ pub fn read_commit_media(
 
 pub fn read_history_media(path: &str, oid: &str) -> Result<Vec<u8>, String> {
     let oid = super::file_history::object_id(oid)?.ok_or("无效的文件版本。")?;
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         if run_text(root, &["cat-file", "-t", &oid])? != "blob" {
             return Err("此版本不是文件。".into());
         }

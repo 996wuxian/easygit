@@ -1,6 +1,6 @@
 use super::{
     command, error_text, output_mode, paths_stdin, run, snapshot, validate_files, with_repository,
-    OutputMode, RepositorySnapshot,
+    with_repository_read, OutputMode, RepositorySnapshot,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
@@ -240,7 +240,7 @@ pub fn list_project_files(
     show_ignored: bool,
     query: &str,
 ) -> Result<ProjectListing, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         if query.trim().is_empty() {
             return list_at(root, directory, show_ignored);
         }
@@ -395,7 +395,7 @@ fn read_at(root: &Path, file: &str) -> Result<ProjectText, String> {
 }
 
 pub fn read_project_file(path: &str, file: &str) -> Result<ProjectText, String> {
-    with_repository(path, |root| read_at(root, file))
+    with_repository_read(path, |root| read_at(root, file))
 }
 
 pub fn save_project_file(

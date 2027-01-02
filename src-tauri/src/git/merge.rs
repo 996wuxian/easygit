@@ -1,5 +1,6 @@
 use super::{
-    optional_text, output, run, run_text, snapshot, with_repository, GitCommit, RepositorySnapshot,
+    optional_text, output, run, run_text, snapshot, with_repository, with_repository_read,
+    GitCommit, RepositorySnapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -126,7 +127,7 @@ pub fn preview_merge(
     source_remote: bool,
     target_remote: bool,
 ) -> Result<MergePreview, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         preview_branch_merge(root, source, target, source_remote, target_remote)
     })
 }
@@ -220,7 +221,7 @@ pub fn commit_files(path: &str, commit: &str) -> Result<Vec<String>, String> {
     {
         return Err("提交 SHA 格式无效。".to_owned());
     }
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let hash = run_text(
             root,
             &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],

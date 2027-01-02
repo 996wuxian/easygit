@@ -1,6 +1,6 @@
 use super::{
     merge::branch_head, optional_text, output, run, run_text, snapshot, with_repository,
-    RepositorySnapshot,
+    with_repository_read, RepositorySnapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -52,7 +52,7 @@ fn info(root: &Path, branch: &str) -> Result<BranchInfo, String> {
 }
 
 pub fn read_branch_info(path: &str, branch: &str) -> Result<BranchInfo, String> {
-    with_repository(path, |root| info(root, branch))
+    with_repository_read(path, |root| info(root, branch))
 }
 
 pub fn manage_branch(path: &str, request: BranchRequest) -> Result<RepositorySnapshot, String> {

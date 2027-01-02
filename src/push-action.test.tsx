@@ -23,7 +23,7 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('esaygit.recent.v1', JSON.stringify([workspace]));
   vi.mocked(git.open).mockResolvedValue(snapshot);
-  vi.mocked(git.fetch).mockResolvedValue(snapshot);
+  vi.mocked(git.fetch).mockResolvedValue(undefined);
   vi.mocked(git.diff).mockResolvedValue('');
   vi.mocked(git.push).mockResolvedValue({ ...snapshot, hasUpstream: true, ahead: 0 });
   vi.mocked(git.cancelPush).mockResolvedValue(undefined);
@@ -113,8 +113,8 @@ describe('推送入口', () => {
 
 describe('项目远程状态展示', () => {
   it('打开后显示后台获取状态，保留已有历史行，并展示获取到的提交与分支', async () => {
-    let finish!: (value: RepositorySnapshot) => void;
-    vi.mocked(git.fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    let finish!: () => void;
+    vi.mocked(git.fetch).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
     const date = new Date().toISOString();
     const localCommit = { hash: 'abc123', shortHash: 'abc123', subject: 'Local history', author: 'Developer', date, parents: [], refs: [{ name: 'main', remote: false }], local: true, remote: true };
     const local = { ...snapshot, hasUpstream: true, upstream: { name: 'origin/main', hash: 'abc123' }, commits: [localCommit], branches: [{ name: 'main', current: true, remote: false, lastCommitDate: date, head: 'abc123' }] };
@@ -135,7 +135,7 @@ describe('项目远程状态展示', () => {
     expect(host.querySelector<HTMLButtonElement>('[aria-label="打开仓库 Alpha"]')!.disabled).toBe(false);
     const latest = { ...local, behind: 1, upstream: { name: 'origin/main', hash: 'remote-tip' }, commits: [{ ...localCommit, hash: 'remote-tip', shortHash: 'remote', subject: 'New remote commit', parents: ['abc123'], refs: [{ name: 'origin/main', remote: true }], local: false }, localCommit], branches: [...local.branches, { name: 'origin/feature', current: false, remote: true, lastCommitDate: date, head: 'remote-tip' }] };
     vi.mocked(git.open).mockResolvedValue(latest);
-    await act(async () => { finish(local); });
+    await act(async () => { finish(); });
     expect(button.title).toBe('获取远程仓库更新');
     expect(button.getAttribute('aria-busy')).toBe('false');
     expect(button.disabled).toBe(false);

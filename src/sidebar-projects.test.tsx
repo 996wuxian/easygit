@@ -412,15 +412,27 @@ describe('顶部横向项目列表', () => {
     expect(scroller.scrollLeft).toBe(0);
   });
 
-  it('切换项目期间禁用项目按钮，完成后恢复', async () => {
-    let finish!: (value: ReturnType<typeof emptyRepository>) => void;
-    vi.mocked(git.open).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  it('冷切换期间允许改点其他项目抢占并忽略旧请求，重复点击同一项目不重复加载', async () => {
+    let finishFirst!: (value: ReturnType<typeof emptyRepository>) => void;
+    let finishSecond!: (value: ReturnType<typeof emptyRepository>) => void;
+    vi.mocked(git.open)
+      .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { finishSecond = resolve; }));
     await render();
     await click('打开仓库 Project 1');
-    expect(Array.from(repoBar().querySelectorAll<HTMLButtonElement>('.repository-item')).every(node => node.disabled)).toBe(true);
-    expect(button('切换项目').disabled).toBe(true);
-    await act(async () => finish({ ...emptyRepository(), ...projects[0], branch: 'main' }));
-    expect(button('打开仓库 Project 1').disabled).toBe(false);
+    // 冷切换期间不锁死项目栏，重复点击同一项目复用进行中的请求
+    expect(button('打开仓库 Project 2').disabled).toBe(false);
+    expect(button('切换项目').disabled).toBe(false);
+    await click('打开仓库 Project 1');
+    expect(git.open).toHaveBeenCalledTimes(1);
+
+    // 改点 Project 2 立即抢占切换，Project 1 迟到返回不会覆盖当前项目
+    await click('打开仓库 Project 2');
+    expect(git.open).toHaveBeenCalledTimes(2);
+    await act(async () => finishSecond({ ...emptyRepository(), ...projects[1], branch: 'main' }));
+    expect(button('打开仓库 Project 2').classList.contains('selected')).toBe(true);
+    await act(async () => finishFirst({ ...emptyRepository(), ...projects[0], branch: 'main' }));
+    expect(button('打开仓库 Project 2').classList.contains('selected')).toBe(true);
   });
 
   it('支持右键置顶与分组筛选，置顶项目排在最前并持久化', async () => {

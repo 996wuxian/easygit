@@ -137,7 +137,7 @@ export const git = {
   createBranch: (path: string, branch: string) => invokeCommand<RepositorySnapshot>('create_branch', { path, branch }),
   branchInfo: (path: string, branch: string) => invokeCommand<BranchInfo>('read_branch_info', { path, branch }),
   manageBranch: (path: string, request: BranchRequest) => invokeCommand<RepositorySnapshot>('manage_branch', { path, request }),
-  fetch: (path: string) => invokeCommand<RepositorySnapshot>('fetch_repository', { path }),
+  fetch: (path: string) => invokeCommand<void>('fetch_repository', { path }),
   pull: (path: string) => invokeCommand<PullResult>('pull_repository', { path }),
   push: async (path: string, onProgress?: (update: RemoteProgress) => void) => {
     const { Channel } = await import('@tauri-apps/api/core');

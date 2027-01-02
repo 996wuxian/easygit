@@ -144,6 +144,75 @@ fn snapshot_resolves_local_custom_and_missing_upstreams() {
 
 /// Read-only profiling of a real repository; never creates commits or updates refs.
 #[test]
+fn snapshot_skips_stash_when_absent_prefers_origin_and_allows_concurrent_reads() {
+    use std::sync::{Arc, Barrier};
+
+    let directory = tests::repo();
+    let root = directory.path();
+    let path = root.to_str().unwrap();
+    std::fs::write(root.join("a.txt"), "hello\n").unwrap();
+    run(root, &["add", "a.txt"]).unwrap();
+    run(root, &["commit", "-m", "init"]).unwrap();
+    run(
+        root,
+        &[
+            "remote",
+            "add",
+            "alpha",
+            "https://example.invalid/alpha.git",
+        ],
+    )
+    .unwrap();
+    run(
+        root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/origin with space.git",
+        ],
+    )
+    .unwrap();
+
+    let clean = open_repository(path).unwrap();
+    assert_eq!(
+        clean.remote.as_deref(),
+        Some("https://example.invalid/origin with space.git")
+    );
+    assert_eq!(clean.stash_count, 0);
+    assert!(!clean.branches.iter().any(|branch| branch.name == "stash"));
+
+    std::fs::write(root.join("a.txt"), "modified\n").unwrap();
+    run(root, &["stash", "push", "-m", "wip"]).unwrap();
+    let stashed = open_repository(path).unwrap();
+    assert_eq!(stashed.stash_count, 1);
+    assert!(!stashed.branches.iter().any(|branch| branch.name == "stash"));
+
+    // Two concurrent readers on the same repository must not deadlock or block each other.
+    let barrier = Arc::new(Barrier::new(2));
+    let b1 = barrier.clone();
+    let b2 = barrier.clone();
+    let p1 = path.to_owned();
+    let p2 = path.to_owned();
+    let t1 = std::thread::spawn(move || {
+        with_repository_read(&p1, |_| {
+            b1.wait();
+            Ok(())
+        })
+        .unwrap();
+    });
+    let t2 = std::thread::spawn(move || {
+        with_repository_read(&p2, |_| {
+            b2.wait();
+            Ok(())
+        })
+        .unwrap();
+    });
+    t1.join().unwrap();
+    t2.join().unwrap();
+}
+
+#[test]
 #[ignore = "set EASYGIT_PERF_REPO to the repository to profile"]
 fn profile_repository_refresh() {
     let path = std::env::var("EASYGIT_PERF_REPO").expect("set EASYGIT_PERF_REPO");

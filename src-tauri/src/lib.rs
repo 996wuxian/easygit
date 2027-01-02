@@ -1,3 +1,4 @@
+mod autostart;
 mod file_editor_window;
 mod git;
 mod process;
@@ -490,8 +491,8 @@ async fn create_branch(path: String, branch: String) -> Result<RepositorySnapsho
 }
 
 #[tauri::command]
-async fn fetch_repository(path: String) -> Result<RepositorySnapshot, String> {
-    blocking(move || git::fetch_repository(&path)).await
+async fn fetch_repository(path: String) -> Result<(), String> {
+    blocking(move || git::fetch_repository_refs(&path)).await
 }
 
 #[tauri::command]
@@ -706,6 +707,8 @@ pub fn run() {
             storage::get_data_directory,
             storage::migrate_data_directory,
             storage::open_data_directory,
+            autostart::get_autostart_enabled,
+            autostart::set_autostart_enabled,
             bootstrap,
             open_repository,
             repository_change_count,

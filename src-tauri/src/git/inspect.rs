@@ -1,6 +1,6 @@
 use super::{
     merge::{branch_head, branch_reference},
-    run, run_text, validate_files, with_repository,
+    run, run_text, validate_files, with_repository_read,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -152,7 +152,7 @@ fn file_patch(root: &Path, base: Option<&str>, target: &str, file: &str) -> Resu
 }
 
 pub fn commit_diff(path: &str, commit: &str, file: &str) -> Result<String, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let target = commit_hash(root, commit)?;
         let parents = run_text(root, &["rev-list", "--parents", "-n", "1", &target])?;
         file_patch(root, parents.split_whitespace().nth(1), &target, file)
@@ -166,7 +166,7 @@ pub fn compare_branches(
     target: &str,
     target_remote: bool,
 ) -> Result<RevisionComparison, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         // Validate exact namespaces even when local and remote names overlap.
         branch_reference(root, base, base_remote)?;
         branch_reference(root, target, target_remote)?;
@@ -181,7 +181,7 @@ pub fn compare_branches(
 }
 
 pub fn comparison_diff(path: &str, base: &str, target: &str, file: &str) -> Result<String, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let base = commit_hash(root, base)?;
         let target = commit_hash(root, target)?;
         file_patch(root, Some(&base), &target, file)
@@ -189,7 +189,7 @@ pub fn comparison_diff(path: &str, base: &str, target: &str, file: &str) -> Resu
 }
 
 pub fn compare_commits(path: &str, base: &str, target: &str) -> Result<RevisionComparison, String> {
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let base = commit_hash(root, base)?;
         let target = commit_hash(root, target)?;
         Ok(RevisionComparison {

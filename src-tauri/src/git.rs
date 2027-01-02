@@ -66,7 +66,7 @@ use std::{
     process::{Command, Output, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, RwLock,
     },
     time::{Duration, Instant},
 };
@@ -215,10 +215,12 @@ impl Drop for PushTask {
     }
 }
 
-type RepoLocks = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
+type RepoLocks = Mutex<HashMap<PathBuf, Arc<RwLock<()>>>>;
+type FetchLocks = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
 type RepoRootCache = Mutex<HashMap<PathBuf, Instant>>;
+const REPO_ROOT_CACHE_TTL: Duration = Duration::from_secs(60);
 static REPO_LOCKS: OnceLock<RepoLocks> = OnceLock::new();
-static FETCH_LOCKS: OnceLock<RepoLocks> = OnceLock::new();
+static FETCH_LOCKS: OnceLock<FetchLocks> = OnceLock::new();
 static REPO_ROOT_CACHE: OnceLock<RepoRootCache> = OnceLock::new();
 static GIT_VERSION: OnceLock<String> = OnceLock::new();
 #[cfg(test)]
@@ -519,7 +521,7 @@ pub(crate) fn repository_root(path: &str) -> Result<PathBuf, String> {
             .lock()
             .ok()
             .and_then(|cache| cache.get(&canonical_input).copied())
-            .is_some_and(|stored_at| stored_at.elapsed() < Duration::from_secs(5));
+            .is_some_and(|stored_at| stored_at.elapsed() < REPO_ROOT_CACHE_TTL);
         if cached_fresh && canonical_input.join(".git").exists() {
             return Ok(canonical_input);
         }
@@ -534,7 +536,7 @@ pub(crate) fn repository_root(path: &str) -> Result<PathBuf, String> {
                 .lock()
             {
                 if cache.len() >= 64 {
-                    cache.retain(|_, stored_at| stored_at.elapsed() < Duration::from_secs(5));
+                    cache.retain(|_, stored_at| stored_at.elapsed() < REPO_ROOT_CACHE_TTL);
                     if cache.len() >= 64 {
                         cache.clear();
                     }
@@ -584,20 +586,36 @@ pub(super) fn file_status(
     Ok(full.into_iter().find(|item| item.path == file))
 }
 
+fn repository_lock(root: &Path) -> Result<Arc<RwLock<()>>, String> {
+    Ok(REPO_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "仓库锁不可用，请重新启动应用。".to_owned())?
+        .entry(root.to_path_buf())
+        .or_insert_with(|| Arc::new(RwLock::new(())))
+        .clone())
+}
+
 fn with_repository<T>(
     path: &str,
     action: impl FnOnce(&Path) -> Result<T, String>,
 ) -> Result<T, String> {
     let root = repository_root(path)?;
-    let lock = REPO_LOCKS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .map_err(|_| "仓库锁不可用，请重新启动应用。".to_owned())?
-        .entry(root.clone())
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone();
+    let lock = repository_lock(&root)?;
     let _guard = lock
-        .lock()
+        .write()
+        .map_err(|_| "仓库操作未正常结束，请重新打开仓库。".to_owned())?;
+    action(&root)
+}
+
+pub(super) fn with_repository_read<T>(
+    path: &str,
+    action: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let root = repository_root(path)?;
+    let lock = repository_lock(&root)?;
+    let _guard = lock
+        .read()
         .map_err(|_| "仓库操作未正常结束，请重新打开仓库。".to_owned())?;
     action(&root)
 }
@@ -654,26 +672,35 @@ fn snapshot_files(root: &Path) -> Result<Vec<GitFile>, String> {
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )?)?;
     let modified = |file: &GitFile| file.worktree_status == "M" && !file.conflicted;
-    if !files.iter().any(modified) {
+    let modified_paths: Vec<&str> = files
+        .iter()
+        .filter(|file| modified(file))
+        .map(|file| file.path.as_str())
+        .collect();
+    if modified_paths.is_empty() {
         return Ok(files);
     }
     // Status can flag stale stat data when the worktree is CRLF but the index
     // was last recorded with LF. Diff verifies the content using Git's filters.
-    if let Ok(diff) = run(
-        root,
-        &[
-            "-c",
-            "diff.autorefreshindex=true",
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--ignore-submodules=none",
-            "--",
-        ],
-    ) {
+    // Limit the check to the modified paths when few files changed so large
+    // repositories avoid rescanning the whole working tree.
+    let mut diff_args = vec![
+        "-c",
+        "diff.autorefreshindex=true",
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "--",
+    ];
+    let path_bytes: usize = modified_paths.iter().map(|path| path.len() + 1).sum();
+    if modified_paths.len() <= 64 && path_bytes <= 8192 {
+        diff_args.extend(modified_paths);
+    }
+    if let Ok(diff) = run(root, &diff_args) {
         let changed: HashSet<_> = diff.split(|byte| *byte == 0).collect();
         files.retain_mut(|file| {
             if modified(file) && !changed.contains(file.path.as_bytes()) {
@@ -684,6 +711,26 @@ fn snapshot_files(root: &Path) -> Result<Vec<GitFile>, String> {
         });
     }
     Ok(files)
+}
+
+fn read_primary_remote(root: &Path) -> Result<Option<String>, String> {
+    let output = run_text(root, &["remote", "-v"])?;
+    let mut first: Option<String> = None;
+    for line in output.lines() {
+        let Some((name, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some(url) = rest.strip_suffix(" (fetch)") else {
+            continue;
+        };
+        if name == "origin" {
+            return Ok(Some(url.to_owned()));
+        }
+        if first.is_none() {
+            first = Some(url.to_owned());
+        }
+    }
+    Ok(first)
 }
 
 fn spawn_snapshot_task<'scope, 'env, T: Send + 'scope>(
@@ -715,136 +762,152 @@ fn join_snapshot_task<T>(
 }
 
 fn snapshot(root: &Path) -> Result<RepositorySnapshot, String> {
-    let (files, branch_data, remote, stash_data, git_dir_text) = std::thread::scope(|scope| {
-        let files_task = spawn_snapshot_task(scope, || snapshot_files(root));
-        let branch_task = spawn_snapshot_task(scope, || {
-            run_text(
-                root,
-                &[
-                    "for-each-ref",
-                    "--sort=-committerdate",
-                    "--format=%(refname:short)%00%(HEAD)%00%(refname)%00%(committerdate:iso-strict)%00%(objectname)%00%(upstream)%00%(upstream:short)",
-                    "refs/heads",
-                    "refs/remotes",
-                ],
-            )
-        });
-        let remote_task = spawn_snapshot_task(scope, || {
-            let remote_names = run_text(root, &["remote"])?;
-            let remote_name = remote_names
-                .lines()
-                .find(|name| *name == "origin")
-                .or_else(|| remote_names.lines().next());
-            match remote_name {
-                Some(name) => optional_text(root, &["remote", "get-url", name]),
-                None => Ok(None),
-            }
-        });
-        let stash_task =
-            spawn_snapshot_task(scope, || run_text(root, &["stash", "list", "--format=%H"]));
-        let git_dir_text = run_text(root, &["rev-parse", "--absolute-git-dir"]);
-
-        let files = join_snapshot_task(files_task, "读取仓库文件状态失败。")?;
-        let branch_data = join_snapshot_task(branch_task, "读取仓库分支列表失败。")?;
-        let remote = join_snapshot_task(remote_task, "读取远程仓库配置失败。")?;
-        let stash_data = join_snapshot_task(stash_task, "读取仓库暂存记录失败。")?;
-        Ok::<_, String>((files, branch_data, remote, stash_data, git_dir_text?))
-    })?;
-    let branch_refs: Vec<Vec<&str>> = branch_data
-        .lines()
-        .map(|line| line.split('\0').collect::<Vec<_>>())
-        .filter(|fields| fields.len() == 7)
-        .collect();
-    let current = branch_refs.iter().find(|fields| fields[1] == "*");
-    let (head, branch) = match current {
-        Some(fields) => (
-            Some(fields[4].to_owned()),
-            fields[2]
-                .strip_prefix("refs/heads/")
-                .unwrap_or(fields[0])
-                .to_owned(),
-        ),
-        None => {
-            // Detached and unborn HEADs do not appear as a current branch ref.
-            let head = optional_text(root, &["rev-parse", "--verify", "HEAD"])?;
-            let branch = optional_text(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?
-                .unwrap_or_else(|| {
-                    head.as_ref()
-                        .map(|hash| format!("detached@{}", &hash[..7]))
-                        .unwrap_or_else(|| "HEAD".to_owned())
-                });
-            (head, branch)
-        }
-    };
-    let mut branches: Vec<GitBranch> = branch_refs
-        .iter()
-        .filter_map(|fields| {
-            let name = fields[0];
-            if name.ends_with("/HEAD") {
-                return None;
-            }
-            Some(GitBranch {
-                name: name.to_owned(),
-                current: fields[1] == "*",
-                remote: fields[2].starts_with("refs/remotes/"),
-                last_commit_date: (!fields[3].is_empty()).then(|| fields[3].to_owned()),
-                head: Some(fields[4].to_owned()),
-            })
-        })
-        .collect();
-    if head.is_none() && !branches.iter().any(|entry| entry.current) {
-        branches.insert(
-            0,
-            GitBranch {
-                name: branch.clone(),
-                current: true,
-                remote: false,
-                last_commit_date: None,
-                head: None,
-            },
-        );
-    }
-    let upstream = match current.filter(|fields| !fields[5].is_empty()) {
-        Some(fields) => {
-            let hash = match branch_refs.iter().find(|entry| entry[2] == fields[5]) {
-                Some(reference) => Some(reference[4].to_owned()),
-                // Preserve support for custom fetch mappings outside refs/remotes.
-                None => optional_text(
-                    root,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        &format!("{}^{{commit}}", fields[5]),
-                    ],
-                )?,
-            };
-            hash.map(|hash| GitUpstream {
-                name: fields[6].to_owned(),
-                hash,
-            })
-        }
-        None => None,
-    };
-    let has_upstream = upstream.is_some();
-    let (commits, counts) = if has_upstream {
+    let dot_git = root.join(".git");
+    let direct_git_dir = std::fs::metadata(&dot_git)
+        .is_ok_and(|metadata| metadata.is_dir())
+        .then_some(dot_git);
+    let (files, remote, git_dir, head, branch, branches, upstream, commits, counts, stash_data) =
         std::thread::scope(|scope| {
-            let counts_task = spawn_snapshot_task(scope, || {
-                optional_text(
-                    root,
-                    &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
-                )
+            let files_task = spawn_snapshot_task(scope, || snapshot_files(root));
+            let remote_task = spawn_snapshot_task(scope, || read_primary_remote(root));
+            let git_dir_task = direct_git_dir.is_none().then(|| {
+                spawn_snapshot_task(scope, || {
+                    run_text(root, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+                })
+            });
+            // Enumerate refs immediately so history, ahead/behind counts, and stash list
+            // can start right away and overlap with the slower working-tree status check.
+            let branch_data = run_text(
+            root,
+            &[
+                "for-each-ref",
+                "--sort=-committerdate",
+                "--format=%(refname:short)%00%(HEAD)%00%(refname)%00%(committerdate:iso-strict)%00%(objectname)%00%(upstream)%00%(upstream:short)",
+                "refs/heads",
+                "refs/remotes",
+                "refs/stash",
+            ],
+        )?;
+            let mut has_stash = false;
+            let mut branch_refs: Vec<Vec<&str>> = Vec::new();
+            for line in branch_data.lines() {
+                let fields: Vec<&str> = line.split('\0').collect();
+                if fields.len() != 7 {
+                    continue;
+                }
+                if fields[2] == "refs/stash" {
+                    has_stash = true;
+                    continue;
+                }
+                branch_refs.push(fields);
+            }
+            let current = branch_refs.iter().find(|fields| fields[1] == "*");
+            let (head, branch) = match current {
+                Some(fields) => (
+                    Some(fields[4].to_owned()),
+                    fields[2]
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(fields[0])
+                        .to_owned(),
+                ),
+                None => {
+                    // Detached and unborn HEADs do not appear as a current branch ref.
+                    let head = optional_text(root, &["rev-parse", "--verify", "HEAD"])?;
+                    let branch =
+                        optional_text(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?
+                            .unwrap_or_else(|| {
+                                head.as_ref()
+                                    .map(|hash| format!("detached@{}", &hash[..7]))
+                                    .unwrap_or_else(|| "HEAD".to_owned())
+                            });
+                    (head, branch)
+                }
+            };
+            let mut branches: Vec<GitBranch> = branch_refs
+                .iter()
+                .filter_map(|fields| {
+                    let name = fields[0];
+                    if name.ends_with("/HEAD") {
+                        return None;
+                    }
+                    Some(GitBranch {
+                        name: name.to_owned(),
+                        current: fields[1] == "*",
+                        remote: fields[2].starts_with("refs/remotes/"),
+                        last_commit_date: (!fields[3].is_empty()).then(|| fields[3].to_owned()),
+                        head: Some(fields[4].to_owned()),
+                    })
+                })
+                .collect();
+            if head.is_none() && !branches.iter().any(|entry| entry.current) {
+                branches.insert(
+                    0,
+                    GitBranch {
+                        name: branch.clone(),
+                        current: true,
+                        remote: false,
+                        last_commit_date: None,
+                        head: None,
+                    },
+                );
+            }
+            let upstream = match current.filter(|fields| !fields[5].is_empty()) {
+                Some(fields) => {
+                    let hash = match branch_refs.iter().find(|entry| entry[2] == fields[5]) {
+                        Some(reference) => Some(reference[4].to_owned()),
+                        // Preserve support for custom fetch mappings outside refs/remotes.
+                        None => optional_text(
+                            root,
+                            &[
+                                "rev-parse",
+                                "--verify",
+                                &format!("{}^{{commit}}", fields[5]),
+                            ],
+                        )?,
+                    };
+                    hash.map(|hash| GitUpstream {
+                        name: fields[6].to_owned(),
+                        hash,
+                    })
+                }
+                None => None,
+            };
+            let counts_task = upstream.is_some().then(|| {
+                spawn_snapshot_task(scope, || {
+                    optional_text(
+                        root,
+                        &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
+                    )
+                })
+            });
+            let stash_task = has_stash.then(|| {
+                spawn_snapshot_task(scope, || run_text(root, &["stash", "list", "--format=%H"]))
             });
             let commits = history::read_history(root, head.as_deref(), &branch, upstream.as_ref())?;
-            let counts =
-                join_snapshot_task(counts_task, "读取分支同步计数失败。")?.unwrap_or_default();
-            Ok::<_, String>((commits, counts))
-        })?
-    } else {
-        (
-            history::read_history(root, head.as_deref(), &branch, upstream.as_ref())?,
-            String::new(),
-        )
-    };
+
+            let counts = match counts_task {
+                Some(task) => {
+                    join_snapshot_task(task, "读取分支同步计数失败。")?.unwrap_or_default()
+                }
+                None => String::new(),
+            };
+            let stash_data = match stash_task {
+                Some(task) => join_snapshot_task(task, "读取仓库暂存记录失败。")?,
+                None => String::new(),
+            };
+            let files = join_snapshot_task(files_task, "读取仓库文件状态失败。")?;
+            let remote = join_snapshot_task(remote_task, "读取远程仓库配置失败。")?;
+            let git_dir = match (direct_git_dir, git_dir_task) {
+                (Some(path), _) => path,
+                (None, Some(task)) => join_snapshot_task(task, "读取仓库目录失败。")?,
+                (None, None) => unreachable!(),
+            };
+            Ok::<_, String>((
+                files, remote, git_dir, head, branch, branches, upstream, commits, counts,
+                stash_data,
+            ))
+        })?;
+    let has_upstream = upstream.is_some();
     let mut counts = counts.split_whitespace();
     let ahead = counts
         .next()
@@ -855,7 +918,6 @@ fn snapshot(root: &Path) -> Result<RepositorySnapshot, String> {
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
     let stash_count = stash_data.lines().count();
-    let git_dir = PathBuf::from(git_dir_text);
     let operation = [
         ("rebase-merge", "rebase"),
         ("rebase-apply", "rebase"),
@@ -902,7 +964,7 @@ fn snapshot(root: &Path) -> Result<RepositorySnapshot, String> {
 }
 
 pub fn open_repository(path: &str) -> Result<RepositorySnapshot, String> {
-    with_repository(path, snapshot)
+    with_repository_read(path, snapshot)
 }
 
 pub fn repository_change_count(path: &str) -> Result<usize, String> {
@@ -911,7 +973,7 @@ pub fn repository_change_count(path: &str) -> Result<usize, String> {
     if !root.is_absolute() || !root.join(".git").exists() {
         return Err("项目目录已不是 Git 仓库。".to_owned());
     }
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let paths: HashSet<_> = snapshot_files(root)?
             .into_iter()
             .map(|file| file.path)
@@ -981,7 +1043,7 @@ pub fn open_repository_directory(path: &str) -> Result<(), String> {
 
 pub fn read_diff(path: &str, file: &str, staged: bool) -> Result<String, String> {
     validate_files(&[file.to_owned()])?;
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let selected = file_status(root, file, true)?;
         if !staged && selected.as_ref().is_some_and(|entry| entry.untracked) {
             let null_file = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -1031,7 +1093,7 @@ pub fn read_diff(path: &str, file: &str, staged: bool) -> Result<String, String>
 
 pub fn read_staged_diff(path: &str) -> Result<String, String> {
     const MAX_DIFF_CHARS: usize = 30_000;
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         // UTF-8 uses at most four bytes per scalar. Retain enough for one
         // extra character so conversion can detect content beyond 30,000;
         // the rest is drained without being buffered by the process reader.
@@ -1199,7 +1261,7 @@ pub fn create_branch(path: &str, branch: &str) -> Result<RepositorySnapshot, Str
     })
 }
 
-pub fn fetch_repository(path: &str) -> Result<RepositorySnapshot, String> {
+pub fn fetch_repository_refs(path: &str) -> Result<(), String> {
     let root = repository_root(path)?;
     let remotes = run_text(&root, &["remote"])?;
     if remotes.is_empty() {
@@ -1226,7 +1288,13 @@ pub fn fetch_repository(path: &str) -> Result<RepositorySnapshot, String> {
     if !result.status.success() {
         return Err(error_text(&result));
     }
-    with_repository(path, snapshot)
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn fetch_repository(path: &str) -> Result<RepositorySnapshot, String> {
+    fetch_repository_refs(path)?;
+    open_repository(path)
 }
 
 pub fn pull_repository(path: &str) -> Result<PullResult, String> {

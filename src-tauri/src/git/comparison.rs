@@ -1,4 +1,6 @@
-use super::{file_status, optional_text, output, run, run_text, validate_files, with_repository};
+use super::{
+    file_status, optional_text, output, run, run_text, validate_files, with_repository_read,
+};
 use serde::Serialize;
 use std::{fs, io::Read, path::Path};
 
@@ -127,7 +129,7 @@ pub fn read_file_comparison(
     staged: bool,
 ) -> Result<FileComparison, String> {
     validate_files(&[file.to_owned()])?;
-    with_repository(path, |root| {
+    with_repository_read(path, |root| {
         let versions = read_file_versions(root, file, staged)?;
         compare_contents(versions.original.as_deref(), versions.modified.as_deref())
     })

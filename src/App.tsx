@@ -25,6 +25,7 @@ import { SelectMenu } from './components/SelectMenu';
 import { OperationBanner } from './components/OperationBanner';
 import { RemoveWorkspaceDialog } from './components/RemoveWorkspaceDialog';
 import { DataStorageDialog } from './components/DataStorageDialog';
+import { AutostartSetting } from './components/AutostartSetting';
 import { AboutDialog } from './components/AboutDialog';
 import { ProjectNotesDialog } from './components/ProjectNotesDialog';
 import { WorkspaceGroupsDialog } from './components/WorkspaceGroupsDialog';
@@ -489,7 +490,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
         workspaces={workspaces}
         selectedPath={snapshot.path}
         selectedCount={changedFileCount}
-        busy={busy}
+        busy={busy && repo.activeOperation?.kind !== 'open'}
         organization={organization}
         filter={workspaceFilter}
         onFilterChange={setWorkspaceFilter}
@@ -583,6 +584,7 @@ export default function App({ onReady, nativeFileEditor = false }: { onReady: ()
 
     {modal === 'settings' && <Dialog title="偏好设置" onClose={closeModal}>
       <div className="settings-section"><h3><IconPalette size={17} />外观</h3><p>选择界面主题。</p><div className="theme-options"><button className={theme === 'light' ? 'chosen' : ''} onClick={() => setTheme('light')}><span className="theme-preview light-preview"><i /><i /><i /></span><span><IconSun size={16} />浅色{theme === 'light' && <IconCheck size={15} />}</span></button><button className={theme === 'dark' ? 'chosen' : ''} onClick={() => setTheme('dark')}><span className="theme-preview dark-preview"><i /><i /><i /></span><span><IconMoon size={16} />深色{theme === 'dark' && <IconCheck size={15} />}</span></button></div></div>
+      <AutostartSetting notify={notify} />
       {hasRepository && <button className="settings-link" onClick={() => setModal('remotes')}><IconGitPullRequest size={19} /><span><strong>远程仓库</strong><small>添加、修改或移除当前项目的远程地址</small></span><IconChevronRight size={17} /></button>}
       <button className="settings-link" onClick={() => setModal('ai-settings')}><IconKey size={19} /><span><strong>AI 提交信息</strong><small>{aiSettings.apiKey ? '已配置第三方 AI 服务' : '配置 API Key，按差异生成提交信息'}</small></span><IconChevronRight size={17} /></button>
       <button className="settings-link" onClick={() => setModal('data-settings')}><IconFolder size={19} /><span><strong>数据存储</strong><small>查看、打开或迁移本机数据目录</small></span><IconChevronRight size={17} /></button>

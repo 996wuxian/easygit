@@ -1,6 +1,6 @@
 use super::{
     command, error_text, optional_text, run, run_text, snapshot, with_repository,
-    RepositorySnapshot,
+    with_repository_read, RepositorySnapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -278,7 +278,7 @@ fn remotes(root: &Path) -> Result<Vec<GitRemote>, String> {
 }
 
 pub fn read_remotes(path: &str) -> Result<Vec<GitRemote>, String> {
-    with_repository(path, remotes)
+    with_repository_read(path, remotes)
 }
 
 #[derive(Deserialize)]
